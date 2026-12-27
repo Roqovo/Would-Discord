@@ -258,14 +258,24 @@ class WidgetChatListAdapterItemMessage(
         configureItemTag(message, entry.isGuildForumPostAuthor)
         itemGuildTag?.bind(message.author?.primaryGuild)
         val isWouldDeleted = xyz.would.discord.WouldDeletedMessages.isDeleted(message.id)
+        val isWouldEdited = !isWouldDeleted && xyz.would.discord.WouldDeletedMessages.isEdited(message.id)
         if (backgroundHighlight != null && gutterHighlight != null) {
             configureCellHighlight(message, backgroundHighlight, gutterHighlight, entry.isPendingReply)
-            if (isWouldDeleted) {
-                backgroundHighlight.setBackgroundColor(0x1EE62E42)
-                backgroundHighlight.visibility = View.VISIBLE
-                gutterHighlight.setBackgroundColor(0xFFE62E42.toInt())
-                gutterHighlight.visibility = View.VISIBLE
-            }
+        }
+        if (isWouldDeleted) {
+            backgroundHighlight?.setBackgroundColor(0x2AE62E42)
+            backgroundHighlight?.visibility = View.VISIBLE
+            gutterHighlight?.setBackgroundColor(0xFFE62E42.toInt())
+            gutterHighlight?.visibility = View.VISIBLE
+            if (backgroundHighlight == null) itemView.setBackgroundColor(0x22E62E42)
+        } else if (isWouldEdited) {
+            backgroundHighlight?.setBackgroundColor(0x1E19E3FF)
+            backgroundHighlight?.visibility = View.VISIBLE
+            gutterHighlight?.setBackgroundColor(0xFF19E3FF.toInt())
+            gutterHighlight?.visibility = View.VISIBLE
+            if (backgroundHighlight == null) itemView.setBackgroundColor(0x1619E3FF)
+        } else if (backgroundHighlight == null) {
+            itemView.setBackgroundColor(0x00000000)
         }
         itemText.alpha = if (isWouldDeleted) 0.78f else 1.0f
         configureAuthorName(entry, message)
@@ -274,7 +284,11 @@ class WidgetChatListAdapterItemMessage(
             itemView.context,
             message.timestamp?.dateTimeMillis ?: 0L,
         )
-        itemTimestamp?.text = if (isWouldDeleted) "$formattedTime · удалено" else formattedTime
+        itemTimestamp?.text = when {
+            isWouldDeleted -> "$formattedTime · удалено"
+            isWouldEdited -> "$formattedTime · изменено (в журнале)"
+            else -> formattedTime
+        }
         itemTimestamp?.let { configureSilentIcon(it, message.hasFlag(MessageFlags.SUPPRESS_NOTIFICATIONS)) }
 
         // An interaction that is still running replaces the body with a status line; otherwise the

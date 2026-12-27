@@ -337,12 +337,13 @@
           '</div>';
         }).join('')
       : '<div style="font-size:12px;color:var(--text-muted,#b8a9ac)">Истории правок пока нет.</div>';
+    var mlHooked = ml && typeof ml.isHooked === 'function' ? ml.isHooked() : false;
     var msgLogSecHtml = ml
       ? '<div class="wd-ms-sec" data-wd-sec="logs">' +
           '<h3>Логи сообщений (Anti-Delete + Anti-Edit)</h3>' +
           '<div class="wd-ms-row"><span>Сохранять удалённые и изменённые сообщения</span><input id="wdMsgLogEn" type="checkbox"' + (mlEnabled ? ' checked' : '') + '></div>' +
           '<div class="wd-ms-row" style="justify-content:space-between;margin-top:8px">' +
-            '<span style="font-size:11px;color:var(--text-muted,#b8a9ac)">Хранится только локально на этом ПК</span>' +
+            '<span style="font-size:11px;color:' + (mlHooked ? '#8dd1b0' : '#f4c974') + '">' + (mlHooked ? 'Перехват активен · удалённые остаются в чате' : 'Ожидание подключения к Discord...') + '</span>' +
             '<button id="wdMsgLogClear" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Очистить логи</button>' +
           '</div>' +
           '<div style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ff8a95">Удалённые (' + mlDeleted.length + ')</div>' +

@@ -36,6 +36,7 @@ object WouldDeletedMessages {
     private const val PREFS = "would_deleted_messages"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_IDS = "deleted_ids"
+    private const val KEY_EDITED_IDS = "edited_ids"
     private const val KEY_LOGS = "deleted_logs_json"
     private const val KEY_EDITS = "edited_logs_json"
     private const val MAX_PERSISTED_IDS = 2000
@@ -48,6 +49,7 @@ object WouldDeletedMessages {
     private var prefs: SharedPreferences? = null
 
     private val deletedIds = ConcurrentHashMap.newKeySet<Long>()
+    private val editedIds = ConcurrentHashMap.newKeySet<Long>()
     private val _enabled = MutableStateFlow(true)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
@@ -70,8 +72,16 @@ object WouldDeletedMessages {
                 token.trim().toLongOrNull()?.let { deletedIds.add(it) }
             }
         }
+        editedIds.clear()
+        val rawEditedIds = sp.getString(KEY_EDITED_IDS, null).orEmpty()
+        if (rawEditedIds.isNotBlank()) {
+            rawEditedIds.split(',').forEach { token ->
+                token.trim().toLongOrNull()?.let { editedIds.add(it) }
+            }
+        }
         _logs.value = decodeLogs(sp.getString(KEY_LOGS, null))
         _edits.value = decodeEdits(sp.getString(KEY_EDITS, null))
+        _edits.value.forEach { editedIds.add(it.messageId) }
     }
 
     fun isEnabled(): Boolean = _enabled.value
@@ -79,10 +89,14 @@ object WouldDeletedMessages {
     @Synchronized
     fun setEnabled(value: Boolean) {
         _enabled.value = value
-        prefs?.edit()?.putBoolean(KEY_ENABLED, value)?.apply()
+        prefs?.edit()?.putBoolean(KEY_ENABLED, value)?.commit()
     }
 
     fun isDeleted(messageId: Long): Boolean = deletedIds.contains(messageId)
+
+    fun isEdited(messageId: Long): Boolean = editedIds.contains(messageId)
+
+    fun latestEdit(messageId: Long): EditedRecord? = _edits.value.firstOrNull { it.messageId == messageId }
 
     @Synchronized
     fun markDeleted(channelId: Long, messageId: Long, authorName: String, content: String) {
@@ -120,6 +134,7 @@ object WouldDeletedMessages {
             newContent = newTrim,
             editedAtMs = System.currentTimeMillis(),
         )
+        editedIds.add(messageId)
         val nextEdits = (listOf(record) + _edits.value).take(MAX_EDITS)
         _edits.value = nextEdits
         persistEdits(nextEdits)
@@ -128,12 +143,21 @@ object WouldDeletedMessages {
     @Synchronized
     fun clearAll() {
         deletedIds.clear()
+        editedIds.clear()
         _logs.value = emptyList()
         _edits.value = emptyList()
-        prefs?.edit()?.remove(KEY_IDS)?.remove(KEY_LOGS)?.remove(KEY_EDITS)?.apply()
+        prefs?.edit()?.remove(KEY_IDS)?.remove(KEY_EDITED_IDS)?.remove(KEY_LOGS)?.remove(KEY_EDITS)?.commit()
     }
 
     private fun persistEdits(currentEdits: List<EditedRecord>) {
+        val editIdList = if (editedIds.size > MAX_PERSISTED_IDS) {
+            val trimmed = editedIds.toList().takeLast(MAX_PERSISTED_IDS)
+            editedIds.clear()
+            editedIds.addAll(trimmed)
+            trimmed
+        } else {
+            editedIds.toList()
+        }
         val arr = JSONArray()
         currentEdits.forEach { rec ->
             arr.put(
@@ -147,7 +171,10 @@ object WouldDeletedMessages {
                 },
             )
         }
-        prefs?.edit()?.putString(KEY_EDITS, arr.toString())?.apply()
+        prefs?.edit()
+            ?.putString(KEY_EDITED_IDS, editIdList.joinToString(","))
+            ?.putString(KEY_EDITS, arr.toString())
+            ?.commit()
     }
 
     private fun decodeEdits(raw: String?): List<EditedRecord> {
@@ -198,7 +225,7 @@ object WouldDeletedMessages {
         prefs?.edit()
             ?.putString(KEY_IDS, idList.joinToString(","))
             ?.putString(KEY_LOGS, arr.toString())
-            ?.apply()
+            ?.commit()
     }
 
     private fun decodeLogs(raw: String?): List<DeletedRecord> {

@@ -1440,7 +1440,7 @@ class StoreStream private constructor(
                     messages.handleMessageUpdate(channelId, messageId, change)
                 } },
                 messageDeleted = { channelId, messageId -> dispatcher.schedule {
-                    messages.handleMessageDelete(channelId, messageId)
+                    handleMessageDeleteInternal(ModelMessageDelete(channelId, messageId))
                 } },
                 createPendingReply = { channel, message, mention, showToggle ->
                     pendingReplies.onCreatePendingReply(channel, message, mention, showToggle)
@@ -2430,22 +2430,23 @@ class StoreStream private constructor(
             } else {
                 null
             }
+            val oldTextSnapshot = previous?.content.orEmpty()
+            val oldAuthorSnapshot = previous?.author?.globalName
+                ?.takeIf { it.isNotBlank() }
+                ?: previous?.author?.username
+                ?: "Пользователь"
             messages.handleMessageUpdate(message)
             if (trackEdits && previous != null) {
-                val oldText = previous.content.orEmpty()
                 val newText = message.content
-                if (newText != null && oldText.isNotBlank() && oldText != newText) {
-                    val authorName = previous.author?.globalName
-                        ?.takeIf { it.isNotBlank() }
-                        ?: previous.author?.username
-                        ?: "Пользователь"
+                if (newText != null && oldTextSnapshot.isNotBlank() && oldTextSnapshot != newText) {
                     xyz.would.discord.WouldDeletedMessages.markEdited(
                         message.channelId,
                         message.id,
-                        authorName,
-                        oldText,
+                        oldAuthorSnapshot,
+                        oldTextSnapshot,
                         newText,
                     )
+                    PluginUiRegistry.notifyMessagesChanged()
                 }
             }
             if (previous != null && PluginUiRegistry.hasMessageUpdateInterceptors()) {
