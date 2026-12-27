@@ -85,6 +85,9 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleRelease
           cp app/build/outputs/apk/release/app-universal-release.apk "../WouldDiscord-${TAG_NAME}.apk"
+          if [ -f "app/build/outputs/apk/release/app-armeabi-v7a-release.apk" ]; then
+            cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk "../WouldDiscord-arm32-${TAG_NAME}.apk"
+          fi
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
