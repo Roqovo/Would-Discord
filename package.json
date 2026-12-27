@@ -1,0 +1,61 @@
+{
+  "name": "would-discord",
+  "version": "0.5.3",
+  "description": "Standalone Discord client for Windows & Android with built-in DoH/TLS-Split networking, themes, and profile styles",
+  "main": "src/electron/main.mjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "start:launcher": "node src/launcher/app.mjs",
+    "launch": "node src/launcher/launcher.mjs --launch",
+    "check-network": "node src/launcher/launcher.mjs --dry-run",
+    "test:network": "node tests/network.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "dist": "electron-builder --win nsis --publish never"
+  },
+  "build": {
+    "appId": "xyz.would.discord",
+    "productName": "Would Discord",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "signExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.8.0"
+  }
+}

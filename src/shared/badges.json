@@ -1,0 +1,58 @@
+{
+  "remoteUrl": "https://raw.githubusercontent.com/Roqovo/Would-Discord/main/src/shared/badges.json",
+  "supportUrl": "https://t.me/Would_support",
+  "badges": [
+    {
+      "id": "supporter",
+      "icon": "💎",
+      "title": "Поддержавший",
+      "description": "Поддержал проект (от 200 ₽ или 250 ⭐ Telegram Stars). Эксклюзивный значок профиля и градиент на ник.",
+      "users": []
+    },
+    {
+      "id": "dev",
+      "icon": "🛠️",
+      "title": "Разработчик",
+      "description": "Создатель Would Discord.",
+      "users": []
+    },
+    {
+      "id": "founder",
+      "icon": "👑",
+      "title": "Основатель",
+      "description": "С самого начала.",
+      "users": []
+    },
+    {
+      "id": "tester",
+      "icon": "🧪",
+      "title": "Тестировщик",
+      "description": "Нашёл баги до релиза.",
+      "users": [
+        "1535456820896993281"
+      ]
+    },
+    {
+      "id": "night",
+      "icon": "🌙",
+      "title": "Ночная сова",
+      "description": "Онлайн, когда все спят.",
+      "users": []
+    },
+    {
+      "id": "veteran_2027",
+      "icon": "🏛️",
+      "title": "Старожил",
+      "description": "Скачал Would Discord до конца января 2027 года.",
+      "users": [
+        "1535456820896993281"
+      ]
+    }
+  ],
+  "userStyles": {
+    "1535456820896993281": {
+      "shape": "squircle",
+      "frame": "neon"
+    }
+  }
+}
