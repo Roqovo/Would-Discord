@@ -2715,12 +2715,22 @@ class StoreStream private constructor(
         val kept = ids.filter { id ->
             val message = messages.getMessage(deleted.channelId, id) ?: return@filter false
             if (keepAllDeleted) {
-                val authorName = message.author?.globalName
+                val author = message.author
+                val authorName = author?.globalName
                     ?.takeIf { it.isNotBlank() }
-                    ?: message.author?.username
+                    ?: author?.username
                     ?: "Пользователь"
                 val contentText = message.content.orEmpty()
-                xyz.would.discord.WouldDeletedMessages.markDeleted(deleted.channelId, id, authorName, contentText)
+                xyz.would.discord.WouldDeletedMessages.markDeleted(
+                    channelId = deleted.channelId,
+                    messageId = id,
+                    authorName = authorName,
+                    content = contentText,
+                    authorId = author?.id ?: 0L,
+                    authorUsername = author?.username.orEmpty(),
+                    authorAvatar = author?.avatar?.value,
+                    timestampMs = message.timestamp?.dateTimeMillis ?: 0L,
+                )
                 val pluginReplacement = PluginUiRegistry.interceptMessageDelete(message)
                 if (pluginReplacement != null) {
                     messages.handleMessageUpdate(deleted.channelId, id) { pluginReplacement }

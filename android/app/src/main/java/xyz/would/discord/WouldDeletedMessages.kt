@@ -2,6 +2,11 @@ package xyz.would.discord
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.discord.api.message.MessageTypes
+import com.discord.api.user.User
+import com.discord.api.utcdatetime.UtcDateTime
+import com.discord.models.message.Message
+import com.discord.nullserializable.NullSerializable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +27,10 @@ object WouldDeletedMessages {
         val authorName: String,
         val content: String,
         val deletedAtMs: Long,
+        val authorId: Long = 0L,
+        val authorUsername: String = "",
+        val authorAvatar: String? = null,
+        val timestampMs: Long = 0L,
     )
 
     data class EditedRecord(
@@ -123,23 +132,87 @@ object WouldDeletedMessages {
     fun latestEdit(messageId: Long): EditedRecord? = _edits.value.firstOrNull { it.messageId == messageId }
 
     @Synchronized
-    fun markDeleted(channelId: Long, messageId: Long, authorName: String, content: String) {
+    fun markDeleted(
+        channelId: Long,
+        messageId: Long,
+        authorName: String,
+        content: String,
+        authorId: Long = 0L,
+        authorUsername: String = "",
+        authorAvatar: String? = null,
+        timestampMs: Long = 0L,
+    ) {
         if (messageId <= 0L) return
         val wasNew = deletedIds.add(messageId)
         if (!wasNew) return
 
         val safeAuthor = WouldSecurity.clampText(authorName, MAX_AUTHOR_LEN).ifEmpty { "Пользователь" }
+        val safeUsername = WouldSecurity.clampText(authorUsername, MAX_AUTHOR_LEN).ifEmpty { safeAuthor }
+        val safeAvatar = authorAvatar?.trim()?.take(128)?.takeIf { it.isNotEmpty() }
         val safeContent = content.trim().take(MAX_CONTENT_LEN)
+        val nowMs = System.currentTimeMillis()
         val record = DeletedRecord(
             channelId = channelId,
             messageId = messageId,
             authorName = safeAuthor,
             content = safeContent,
-            deletedAtMs = System.currentTimeMillis(),
+            deletedAtMs = nowMs,
+            authorId = authorId,
+            authorUsername = safeUsername,
+            authorAvatar = safeAvatar,
+            timestampMs = if (timestampMs > 0L) timestampMs else nowMs,
         )
         val nextLogs = (listOf(record) + _logs.value).take(MAX_LOGS)
         _logs.value = nextLogs
         persist(nextLogs)
+    }
+
+    /**
+     * Reconstructs saved deleted messages belonging to [channelId] that are missing from a newly
+     * loaded server chunk so they remain visible inside the chat timeline even after app restarts.
+     */
+    fun deletedMessagesForChunk(
+        channelId: Long,
+        existingMessages: List<Message>,
+        isInitial: Boolean,
+        isPresent: Boolean,
+    ): List<Message> {
+        if (!isEnabled()) return emptyList()
+        val currentLogs = _logs.value
+        if (currentLogs.isEmpty()) return emptyList()
+
+        val existingIds = existingMessages.mapTo(HashSet(existingMessages.size)) { it.id }
+        val minId = existingMessages.minOfOrNull { it.id } ?: 0L
+        val maxId = existingMessages.maxOfOrNull { it.id } ?: Long.MAX_VALUE
+
+        return currentLogs
+            .asSequence()
+            .filter { rec ->
+                rec.channelId == channelId &&
+                    rec.messageId !in existingIds &&
+                    when {
+                        existingMessages.isEmpty() -> isInitial
+                        isPresent -> rec.messageId >= minId
+                        else -> rec.messageId in minId..maxId
+                    }
+            }
+            .map { rec ->
+                val user = User(
+                    id = rec.authorId,
+                    username = rec.authorUsername.ifEmpty { rec.authorName },
+                    globalName = rec.authorName,
+                    avatar = rec.authorAvatar?.let { NullSerializable.Value(it) },
+                )
+                Message(
+                    id = rec.messageId,
+                    channelId = rec.channelId,
+                    author = user,
+                    content = rec.content.ifBlank { "[удалено · без текста / вложение]" },
+                    timestamp = UtcDateTime(if (rec.timestampMs > 0L) rec.timestampMs else rec.deletedAtMs),
+                    type = MessageTypes.DEFAULT,
+                )
+            }
+            .toList()
     }
 
     @Synchronized
@@ -243,6 +316,10 @@ object WouldDeletedMessages {
                     put("a", rec.authorName)
                     put("t", rec.content)
                     put("d", rec.deletedAtMs)
+                    if (rec.authorId > 0L) put("ai", rec.authorId)
+                    if (rec.authorUsername.isNotEmpty()) put("au", rec.authorUsername)
+                    if (!rec.authorAvatar.isNullOrEmpty()) put("av", rec.authorAvatar)
+                    if (rec.timestampMs > 0L) put("ts", rec.timestampMs)
                 },
             )
         }
@@ -261,13 +338,18 @@ object WouldDeletedMessages {
                 val obj = arr.optJSONObject(i) ?: continue
                 val msgId = obj.optLong("m", 0L)
                 if (msgId <= 0L) continue
+                val deletedAt = obj.optLong("d", 0L)
                 list.add(
                     DeletedRecord(
                         channelId = obj.optLong("c", 0L),
                         messageId = msgId,
                         authorName = WouldSecurity.clampText(obj.optString("a"), MAX_AUTHOR_LEN).ifEmpty { "Пользователь" },
                         content = obj.optString("t").take(MAX_CONTENT_LEN),
-                        deletedAtMs = obj.optLong("d", 0L),
+                        deletedAtMs = deletedAt,
+                        authorId = obj.optLong("ai", 0L),
+                        authorUsername = WouldSecurity.clampText(obj.optString("au"), MAX_AUTHOR_LEN),
+                        authorAvatar = obj.optString("av").takeIf { it.isNotBlank() }?.take(128),
+                        timestampMs = obj.optLong("ts", deletedAt),
                     ),
                 )
             }

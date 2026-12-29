@@ -950,7 +950,18 @@ class StoreMessages @JvmOverloads constructor(
 
     @StoreThread
     fun handleMessagesLoaded(chunk: StoreMessagesLoader.ChannelChunk) {
-        holder.loadMessageChunks(listOf(chunk))
+        val reinjected = xyz.would.discord.WouldDeletedMessages.deletedMessagesForChunk(
+            channelId = chunk.channelId,
+            existingMessages = chunk.messages,
+            isInitial = chunk.isInitial,
+            isPresent = chunk.isPresent,
+        )
+        val mergedChunk = if (reinjected.isNotEmpty()) {
+            chunk.copy(messages = (chunk.messages + reinjected).sortedBy { it.id })
+        } else {
+            chunk
+        }
+        holder.loadMessageChunks(listOf(mergedChunk))
         markChanged()
     }
 
