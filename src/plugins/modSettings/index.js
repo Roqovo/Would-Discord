@@ -338,6 +338,8 @@
         }).join('')
       : '<div style="font-size:12px;color:var(--text-muted,#b8a9ac)">Истории правок пока нет.</div>';
     var mlHooked = ml && typeof ml.isHooked === 'function' ? ml.isHooked() : false;
+    var mlStatus = ml && typeof ml.getStatus === 'function' ? ml.getStatus() : null;
+    var mlModeLabel = mlStatus && mlStatus.mode ? ' (' + mlStatus.mode + ')' : '';
     var mlMarker = ml && typeof ml.getMarker === 'function' ? ml.getMarker() : '✕';
     var mlMarkerOpts = [
       { id: '✕', label: '✕ Крестик' },
@@ -354,7 +356,7 @@
           '<div class="wd-ms-row"><span>Сохранять удалённые и изменённые сообщения</span><input id="wdMsgLogEn" type="checkbox"' + (mlEnabled ? ' checked' : '') + '></div>' +
           '<div class="wd-ms-row"><span>Знак удалённого сообщения в чате</span><select id="wdMsgLogMarker">' + mlMarkerOpts + '</select></div>' +
           '<div class="wd-ms-row" style="justify-content:space-between;margin-top:8px">' +
-            '<span style="font-size:11px;color:' + (mlHooked ? '#8dd1b0' : '#f4c974') + '">' + (mlHooked ? 'Перехват активен · удалённые остаются в чате' : 'Ожидание подключения к Discord...') + '</span>' +
+            '<span style="font-size:11px;color:' + (mlHooked ? '#8dd1b0' : '#f4c974') + '">' + (mlHooked ? 'Перехват активен' + escHtml(mlModeLabel) + ' · удалённые остаются в чате' : 'Ожидание подключения к Discord...') + '</span>' +
             '<button id="wdMsgLogClear" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Очистить логи</button>' +
           '</div>' +
           '<div style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ff8a95">Удалённые (' + mlDeleted.length + ')</div>' +

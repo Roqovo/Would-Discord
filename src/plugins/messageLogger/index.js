@@ -1,10 +1,11 @@
 /* Would Discord — messageLogger (Anti-Delete + Anti-Edit)
-   1) Перехватывает MESSAGE_DELETE / MESSAGE_DELETE_BULK прямо в FluxDispatcher.dispatch:
-      удалённые сообщения ОСТАЮТСЯ В ЧАТЕ и подсвечиваются красной полосой + меткой «удалено».
-   2) Перехватывает MESSAGE_UPDATE:
-      сохраняет историю правок («Было» -> «Стало»), подсвечивает сообщение бирюзовой полосой
-      и показывает предыдущий текст прямо под сообщением и в меню настроек «Логи».
-   3) Все данные хранятся СТРОГО локально в localStorage["wd.messageLogger"]. */
+   1) Перехватывает MESSAGE_DELETE / MESSAGE_DELETE_BULK через FluxDispatcher.addInterceptor
+      (с запасом через обёртку dispatch): удалённые сообщения ОСТАЮТСЯ В ЧАТЕ
+      и подсвечиваются красной полосой + выбранным знаком (по умолчанию ✕).
+   2) Сохраняет компактный снимок удалённых сообщений и возвращает их в чат после
+      перезагрузки/переключения канала (LOAD_MESSAGES_SUCCESS).
+   3) Перехватывает MESSAGE_UPDATE: сохраняет историю правок («Было» -> «Стало»).
+   4) Все данные хранятся СТРОГО локально в localStorage["wd.messageLogger"]. */
 (function () {
   'use strict';
 
@@ -21,19 +22,23 @@
   var MAX_CACHE = 3000;
   var MAX_AUTHOR_LEN = 64;
   var MAX_CONTENT_LEN = 500;
+  var SNOWFLAKE_RE = /^\d{15,22}$/;
 
   var styleEl = null;
   var hookTimer = null;
+  var hookAttempts = 0;
   var domObserver = null;
   var domTimer = null;
   var dispatcher = null;
+  var hookMode = '';
+  var interceptorFn = null;
   var origDispatch = null;
   var wrappedDispatch = null;
   var subscribed = false;
   var running = false;
   var listeners = new Set();
 
-  var msgCache = new Map();       // messageId -> { channelId, authorName, content }
+  var msgCache = new Map();       // messageId -> { channelId, authorName, content, raw }
   var deletedIdSet = new Set();   // messageId
   var latestEditById = new Map(); // messageId -> { oldContent, newContent, editedAtMs }
 
@@ -49,6 +54,79 @@
     return String(v == null ? '' : v).trim().slice(0, max);
   }
 
+  function safeGet(obj, key) {
+    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return undefined;
+    try {
+      return obj[key];
+    } catch (e) {
+      return undefined;
+    }
+  }
+
+  function parseSnowflake(id) {
+    var s = String(id || '').trim();
+    if (!SNOWFLAKE_RE.test(s)) return null;
+    try {
+      return BigInt(s);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function sanitizeAuthorObj(a) {
+    if (!a || typeof a !== 'object') return null;
+    var id = String(a.id || '').trim();
+    var username = clampStr(a.username || a.global_name || a.globalName || 'Пользователь', MAX_AUTHOR_LEN) || 'Пользователь';
+    var globalName = clampStr(a.global_name || a.globalName || '', MAX_AUTHOR_LEN);
+    var out = {
+      id: SNOWFLAKE_RE.test(id) ? id : '0',
+      username: username,
+      discriminator: clampStr(a.discriminator || '0', 8) || '0',
+      avatar: typeof a.avatar === 'string' ? a.avatar.slice(0, 128) : null,
+      bot: Boolean(a.bot)
+    };
+    if (globalName) out.global_name = globalName;
+    return out;
+  }
+
+  function sanitizeRawMessage(msg, fallbackCid) {
+    if (!msg || typeof msg !== 'object') return null;
+    var mid = String(msg.id || '').trim();
+    var cid = String(msg.channel_id || fallbackCid || '').trim();
+    if (!SNOWFLAKE_RE.test(mid) || !SNOWFLAKE_RE.test(cid)) return null;
+    var rawText = typeof msg.content === 'string' ? msg.content.slice(0, MAX_CONTENT_LEN) : '';
+    var ts = typeof msg.timestamp === 'string' && msg.timestamp.length <= 64
+      ? msg.timestamp
+      : new Date().toISOString();
+    var author = sanitizeAuthorObj(msg.author) || {
+      id: '0',
+      username: 'Пользователь',
+      discriminator: '0',
+      avatar: null,
+      bot: false
+    };
+    var attNote = '';
+    if (!rawText.trim() && Array.isArray(msg.attachments) && msg.attachments.length) {
+      attNote = '[вложение: ' + msg.attachments.length + ']';
+    }
+    return {
+      id: mid,
+      channel_id: cid,
+      type: 0,
+      content: rawText || attNote,
+      timestamp: ts,
+      edited_timestamp: null,
+      tts: false,
+      mention_everyone: false,
+      mentions: [],
+      mention_roles: [],
+      attachments: [],
+      embeds: [],
+      pinned: false,
+      author: author
+    };
+  }
+
   function loadState() {
     try {
       var raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
@@ -56,7 +134,7 @@
       state.enabled = raw.enabled !== false;
       state.deletedMarker = clampStr(raw.deletedMarker || DEFAULT_MARKER, 12) || DEFAULT_MARKER;
       state.deletedIds = Array.isArray(raw.deletedIds)
-        ? raw.deletedIds.map(function (id) { return String(id || '').trim(); }).filter(function (id) { return /^\d{15,22}$/.test(id); }).slice(-MAX_IDS)
+        ? raw.deletedIds.map(function (id) { return String(id || '').trim(); }).filter(function (id) { return SNOWFLAKE_RE.test(id); }).slice(-MAX_IDS)
         : [];
       state.deleted = Array.isArray(raw.deleted) ? raw.deleted.slice(0, MAX_LOGS) : [];
       state.edits = Array.isArray(raw.edits) ? raw.edits.slice(0, MAX_EDITS) : [];
@@ -86,7 +164,7 @@
   }
 
   function cacheSet(msgId, entry) {
-    if (!msgId || !/^\d{15,22}$/.test(msgId)) return;
+    if (!msgId || !SNOWFLAKE_RE.test(msgId)) return;
     if (msgCache.size >= MAX_CACHE && !msgCache.has(msgId)) {
       var oldest = msgCache.keys().next().value;
       if (oldest !== undefined) msgCache.delete(oldest);
@@ -112,17 +190,28 @@
     return clampStr(text, MAX_CONTENT_LEN);
   }
 
+  function readCleanDomText(el) {
+    if (!el) return '';
+    try {
+      var clone = el.cloneNode(true);
+      clone.querySelectorAll('.wd-ml-del-badge, .wd-ml-edit-note').forEach(function (n) { n.remove(); });
+      return clampStr(clone.textContent || '', MAX_CONTENT_LEN);
+    } catch (e) {
+      return clampStr(el.textContent || '', MAX_CONTENT_LEN);
+    }
+  }
+
   function snapshotFromDom(channelId, messageId) {
     var contentEl = document.getElementById('message-content-' + messageId);
-    var content = contentEl ? clampStr(contentEl.textContent || '', MAX_CONTENT_LEN) : '';
+    var content = contentEl ? readCleanDomText(contentEl) : '';
     var row = document.getElementById('chat-messages-' + channelId + '-' + messageId)
-      || (contentEl && contentEl.closest('li[id^="chat-messages-"]'));
+      || (contentEl && typeof contentEl.closest === 'function' && contentEl.closest('li[id^="chat-messages-"]'));
     var authorName = '';
     if (row) {
       var userEl = row.querySelector('[class*="username_"]');
       if (userEl) authorName = clampStr(userEl.textContent || '', MAX_AUTHOR_LEN);
     }
-    return { channelId: String(channelId || ''), authorName: authorName, content: content };
+    return { channelId: String(channelId || ''), authorName: authorName, content: content, raw: null };
   }
 
   function findRowByMsgId(channelId, messageId) {
@@ -142,7 +231,10 @@
     if (deletedIdSet.has(messageId)) {
       row.setAttribute('data-wd-deleted', '1');
       row.removeAttribute('data-wd-edited');
-      var contentNode = document.getElementById('message-content-' + messageId) || row.querySelector('[class*="messageContent_"]');
+      var contentNode = document.getElementById('message-content-' + messageId)
+        || row.querySelector('[class*="messageContent_"]')
+        || row.querySelector('[class*="contents_"]')
+        || row;
       var existingBadge = row.querySelector('.wd-ml-del-badge');
       var markerText = state.deletedMarker || DEFAULT_MARKER;
       if (existingBadge) {
@@ -182,17 +274,18 @@
       var lastDash = idAttr.lastIndexOf('-');
       if (lastDash === -1) return;
       var mid = idAttr.slice(lastDash + 1);
-      if (!/^\d{15,22}$/.test(mid)) return;
+      if (!SNOWFLAKE_RE.test(mid)) return;
 
-      // Keep cache warm from visible DOM too (helps if MESSAGE_CREATE happened before reload)
       if (!msgCache.has(mid)) {
         var contentEl = document.getElementById('message-content-' + mid);
         var userEl = row.querySelector('[class*="username_"]');
-        if (contentEl && (contentEl.textContent || '').trim()) {
+        var text = readCleanDomText(contentEl);
+        if (text) {
           cacheSet(mid, {
             channelId: idAttr.slice('chat-messages-'.length, lastDash),
             authorName: userEl ? clampStr(userEl.textContent || '', MAX_AUTHOR_LEN) : '',
-            content: clampStr(contentEl.textContent || '', MAX_CONTENT_LEN)
+            content: text,
+            raw: null
           });
         }
       }
@@ -213,12 +306,24 @@
   function recordDeleted(channelId, messageId) {
     var mid = String(messageId || '').trim();
     var cid = String(channelId || '').trim();
-    if (!/^\d{15,22}$/.test(mid) || deletedIdSet.has(mid)) return;
+    if (!SNOWFLAKE_RE.test(mid) || deletedIdSet.has(mid)) return;
 
     var cached = msgCache.get(mid) || null;
     var domSnap = (!cached || (!cached.content && !cached.authorName)) ? snapshotFromDom(cid, mid) : null;
+    var finalCid = cid || (cached && cached.channelId) || (domSnap && domSnap.channelId) || '';
     var authorName = clampStr((cached && cached.authorName) || (domSnap && domSnap.authorName) || 'Пользователь', MAX_AUTHOR_LEN) || 'Пользователь';
     var content = clampStr((cached && cached.content) || (domSnap && domSnap.content) || '[текст не был загружен]', MAX_CONTENT_LEN);
+
+    var rawSnap = (cached && cached.raw) ? cached.raw : null;
+    if (!rawSnap && SNOWFLAKE_RE.test(finalCid)) {
+      rawSnap = sanitizeRawMessage({
+        id: mid,
+        channel_id: finalCid,
+        content: content,
+        timestamp: new Date().toISOString(),
+        author: { id: '0', username: authorName, global_name: authorName }
+      }, finalCid);
+    }
 
     deletedIdSet.add(mid);
     if (deletedIdSet.size > MAX_IDS) {
@@ -226,17 +331,78 @@
       if (firstId !== undefined) deletedIdSet.delete(firstId);
     }
 
-    state.deleted.unshift({
-      channelId: cid,
+    var record = {
+      channelId: finalCid,
       messageId: mid,
       authorName: authorName,
       content: content,
       deletedAtMs: Date.now()
-    });
+    };
+    if (rawSnap) record.raw = rawSnap;
+    state.deleted.unshift(record);
     if (state.deleted.length > MAX_LOGS) state.deleted.length = MAX_LOGS;
-    var row = findRowByMsgId(cid, mid);
+    var row = findRowByMsgId(finalCid, mid);
     if (row) decorateRow(row, mid);
     persistState();
+  }
+
+  function reinjectDeletedIntoChunk(action) {
+    if (!state.enabled || !state.deleted.length || !Array.isArray(action.messages)) return;
+    var cid = String(action.channelId || '').trim();
+    if (!SNOWFLAKE_RE.test(cid)) return;
+
+    var existing = action.messages;
+    var existingIds = new Set();
+    var minId = null;
+    var maxId = null;
+    var firstId = null;
+    var lastId = null;
+
+    for (var i = 0; i < existing.length; i++) {
+      var em = existing[i];
+      if (!em || !em.id) continue;
+      var eid = String(em.id);
+      existingIds.add(eid);
+      var bi = parseSnowflake(eid);
+      if (bi === null) continue;
+      if (firstId === null) firstId = bi;
+      lastId = bi;
+      if (minId === null || bi < minId) minId = bi;
+      if (maxId === null || bi > maxId) maxId = bi;
+    }
+
+    var toInsert = [];
+    for (var j = 0; j < state.deleted.length; j++) {
+      var rec = state.deleted[j];
+      if (!rec || rec.channelId !== cid || !rec.raw || !SNOWFLAKE_RE.test(String(rec.messageId || ''))) continue;
+      if (existingIds.has(rec.messageId)) continue;
+      var recId = parseSnowflake(rec.messageId);
+      if (recId === null) continue;
+      var fits = false;
+      if (existing.length === 0) {
+        fits = !action.isBefore && !action.isAfter;
+      } else if (!action.isBefore && minId !== null) {
+        fits = recId >= minId;
+      } else if (minId !== null && maxId !== null) {
+        fits = recId >= minId && recId <= maxId;
+      }
+      if (fits) {
+        var cloned = sanitizeRawMessage(rec.raw, cid);
+        if (cloned) toInsert.push(cloned);
+      }
+    }
+    if (!toInsert.length) return;
+
+    var descending = (firstId !== null && lastId !== null) ? (firstId >= lastId) : true;
+    var merged = existing.concat(toInsert);
+    merged.sort(function (a, b) {
+      var ba = parseSnowflake(a && a.id);
+      var bb = parseSnowflake(b && b.id);
+      if (ba === null || bb === null) return 0;
+      if (ba === bb) return 0;
+      return descending ? (ba > bb ? -1 : 1) : (ba < bb ? -1 : 1);
+    });
+    action.messages = merged;
   }
 
   function handleActionIntercept(action) {
@@ -244,10 +410,13 @@
     var type = action.type;
 
     if (type === 'MESSAGE_CREATE' && action.message && action.message.id) {
-      cacheSet(String(action.message.id), {
-        channelId: String(action.message.channel_id || action.channelId || ''),
-        authorName: extractAuthor(action.message),
-        content: extractContent(action.message)
+      var cm = action.message;
+      var ccid = String(cm.channel_id || action.channelId || '');
+      cacheSet(String(cm.id), {
+        channelId: ccid,
+        authorName: extractAuthor(cm),
+        content: extractContent(cm),
+        raw: sanitizeRawMessage(cm, ccid)
       });
       return false;
     }
@@ -256,12 +425,15 @@
       for (var i = 0; i < action.messages.length; i++) {
         var m = action.messages[i];
         if (!m || !m.id) continue;
+        var mcid = String(m.channel_id || action.channelId || '');
         cacheSet(String(m.id), {
-          channelId: String(m.channel_id || action.channelId || ''),
+          channelId: mcid,
           authorName: extractAuthor(m),
-          content: extractContent(m)
+          content: extractContent(m),
+          raw: sanitizeRawMessage(m, mcid)
         });
       }
+      try { reinjectDeletedIntoChunk(action); } catch (e) {}
       scheduleDomScan();
       return false;
     }
@@ -290,20 +462,25 @@
         persistState();
         scheduleDomScan();
       }
-      cacheSet(mid, { channelId: cid, authorName: newAuthor, content: newContent });
+      var nextRaw = sanitizeRawMessage(msg, cid) || (prev && prev.raw ? Object.assign({}, prev.raw, { content: newContent }) : null);
+      cacheSet(mid, { channelId: cid, authorName: newAuthor, content: newContent, raw: nextRaw });
       return false;
     }
 
-    if (state.enabled && type === 'MESSAGE_DELETE' && action.id) {
-      recordDeleted(action.channelId, action.id);
-      scheduleDomScan();
-      // Return true to BLOCK Discord's MessageStore from removing the message!
-      return true;
+    if (state.enabled && type === 'MESSAGE_DELETE') {
+      var delId = action.id || action.messageId;
+      if (delId) {
+        recordDeleted(action.channelId || action.channel_id, delId);
+        scheduleDomScan();
+        // Return true to BLOCK Discord's stores from removing the message!
+        return true;
+      }
     }
 
     if (state.enabled && type === 'MESSAGE_DELETE_BULK' && Array.isArray(action.ids)) {
+      var bulkCid = action.channelId || action.channel_id;
       action.ids.forEach(function (id) {
-        recordDeleted(action.channelId, id);
+        recordDeleted(bulkCid, id);
       });
       scheduleDomScan();
       return true;
@@ -313,14 +490,24 @@
   }
 
   function isFluxDispatcherObj(obj) {
-    return Boolean(
-      obj &&
-      typeof obj === 'object' &&
-      typeof obj.dispatch === 'function' &&
-      typeof obj.subscribe === 'function' &&
-      typeof obj.unsubscribe === 'function' &&
-      (obj._subscriptions || obj._actionHandlers || obj._orderedActionHandlers || obj._currentDispatchActionType !== undefined)
-    );
+    if (!obj || typeof obj !== 'object') return false;
+    try {
+      return Boolean(
+        typeof safeGet(obj, 'dispatch') === 'function' &&
+        typeof safeGet(obj, 'subscribe') === 'function' &&
+        typeof safeGet(obj, 'unsubscribe') === 'function' &&
+        (
+          typeof safeGet(obj, 'addInterceptor') === 'function' ||
+          Array.isArray(safeGet(obj, '_interceptors')) ||
+          safeGet(obj, '_actionHandlers') ||
+          safeGet(obj, '_subscriptions') ||
+          safeGet(obj, '_orderedActionHandlers') ||
+          safeGet(obj, '_currentDispatchActionType') !== undefined
+        )
+      );
+    } catch (e) {
+      return false;
+    }
   }
 
   function findFluxDispatcher() {
@@ -334,18 +521,19 @@
       var keys = Object.keys(modules);
       for (var k = 0; k < keys.length; k++) {
         var mod = modules[keys[k]];
-        var exp = mod && mod.exports;
+        var exp = safeGet(mod, 'exports');
         if (!exp || (typeof exp !== 'object' && typeof exp !== 'function')) continue;
         if (isFluxDispatcherObj(exp)) return exp;
-        if (isFluxDispatcherObj(exp.default)) return exp.default;
-        if (isFluxDispatcherObj(exp.h)) return exp.h;
-        if (isFluxDispatcherObj(exp.Z)) return exp.Z;
-        if (isFluxDispatcherObj(exp.ZP)) return exp.ZP;
-        var expKeys = Object.keys(exp);
-        if (expKeys.length <= 12) {
+        var candidateKeys = ['h', 'default', 'A', 'Z', 'ZP'];
+        for (var ci = 0; ci < candidateKeys.length; ci++) {
+          var cv = safeGet(exp, candidateKeys[ci]);
+          if (isFluxDispatcherObj(cv)) return cv;
+        }
+        var expKeys = [];
+        try { expKeys = Object.keys(exp); } catch (e) { expKeys = []; }
+        if (expKeys.length <= 30) {
           for (var j = 0; j < expKeys.length; j++) {
-            var v = null;
-            try { v = exp[expKeys[j]]; } catch (e) {}
+            var v = safeGet(exp, expKeys[j]);
             if (isFluxDispatcherObj(v)) return v;
           }
         }
@@ -360,35 +548,74 @@
     if (!disp) return false;
     try {
       dispatcher = disp;
-      origDispatch = disp.dispatch;
-      wrappedDispatch = function (action) {
-        try {
-          if (handleActionIntercept(action)) {
-            return Promise.resolve();
+      if (typeof safeGet(disp, 'addInterceptor') === 'function' && Array.isArray(safeGet(disp, '_interceptors'))) {
+        interceptorFn = function (action) {
+          try {
+            return Boolean(handleActionIntercept(action));
+          } catch (err) {
+            return false;
           }
-        } catch (err) {}
-        return origDispatch.apply(this, arguments);
-      };
-      dispatcher.dispatch = wrappedDispatch;
+        };
+        // Put our interceptor first so no other interceptor swallows MESSAGE_DELETE before us
+        disp._interceptors.unshift(interceptorFn);
+        hookMode = 'interceptor';
+      } else {
+        origDispatch = disp.dispatch;
+        wrappedDispatch = function (action) {
+          try {
+            if (handleActionIntercept(action)) {
+              return Promise.resolve();
+            }
+          } catch (err) {}
+          return origDispatch.apply(this, arguments);
+        };
+        dispatcher.dispatch = wrappedDispatch;
+        hookMode = 'dispatch';
+      }
       subscribed = true;
+      if (hookTimer) {
+        clearTimeout(hookTimer);
+        hookTimer = null;
+      }
       listeners.forEach(function (fn) { try { fn(); } catch (e) {} });
       return true;
     } catch (e) {
       dispatcher = null;
+      interceptorFn = null;
       origDispatch = null;
       wrappedDispatch = null;
+      hookMode = '';
       return false;
     }
   }
 
   function unhookDispatcher() {
+    if (dispatcher && interceptorFn && Array.isArray(safeGet(dispatcher, '_interceptors'))) {
+      var idx = dispatcher._interceptors.indexOf(interceptorFn);
+      if (idx !== -1) dispatcher._interceptors.splice(idx, 1);
+    }
     if (dispatcher && origDispatch && dispatcher.dispatch === wrappedDispatch) {
       try { dispatcher.dispatch = origDispatch; } catch (e) {}
     }
     subscribed = false;
+    hookMode = '';
     dispatcher = null;
+    interceptorFn = null;
     origDispatch = null;
     wrappedDispatch = null;
+  }
+
+  function scheduleHookRetry() {
+    if (!running || subscribed || hookTimer) return;
+    var delay = hookAttempts < 30 ? 1000 : 2500;
+    hookTimer = setTimeout(function () {
+      hookTimer = null;
+      if (!running || subscribed) return;
+      hookAttempts += 1;
+      if (!hookDispatcher()) {
+        scheduleHookRetry();
+      }
+    }, delay);
   }
 
   var CSS = [
@@ -411,14 +638,8 @@
       (document.head || document.documentElement).appendChild(styleEl);
     }
     if (!hookDispatcher()) {
-      var attempts = 0;
-      hookTimer = setInterval(function () {
-        attempts += 1;
-        if (hookDispatcher() || attempts >= 40 || !running) {
-          clearInterval(hookTimer);
-          hookTimer = null;
-        }
-      }, 1000);
+      hookAttempts = 0;
+      scheduleHookRetry();
     }
     if (!domObserver && document.body) {
       domObserver = new MutationObserver(scheduleDomScan);
@@ -430,7 +651,7 @@
   function stop() {
     running = false;
     api.running = false;
-    if (hookTimer) { clearInterval(hookTimer); hookTimer = null; }
+    if (hookTimer) { clearTimeout(hookTimer); hookTimer = null; }
     if (domTimer) { clearTimeout(domTimer); domTimer = null; }
     if (domObserver) { domObserver.disconnect(); domObserver = null; }
     unhookDispatcher();
@@ -461,6 +682,16 @@
       persistState();
     },
     isHooked: function () { return subscribed; },
+    getStatus: function () {
+      return {
+        running: running,
+        hooked: subscribed,
+        mode: hookMode,
+        attempts: hookAttempts,
+        deletedCount: state.deleted.length,
+        editCount: state.edits.length
+      };
+    },
     getDeleted: function () { return state.deleted.slice(); },
     getEdits: function () { return state.edits.slice(); },
     clearAll: function () {

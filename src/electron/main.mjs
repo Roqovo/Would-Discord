@@ -413,7 +413,8 @@ function readEnabledPluginsJs() {
     for (const dir of dirs) {
         const entry = path.join(PLUGINS_DIR, dir.name, "index.js");
         if (fs.existsSync(entry)) {
-            chunks.push(`/* plugin: ${dir.name} */\n;(() => {\n${fs.readFileSync(entry, "utf8")}\n})();`);
+            const safeName = JSON.stringify(dir.name);
+            chunks.push(`/* plugin: ${dir.name} */\n;(() => {\n  try {\n${fs.readFileSync(entry, "utf8")}\n  } catch (err) {\n    console.error("[Would Discord] Plugin error (" + ${safeName} + "):", err);\n  }\n})();`);
         }
     }
     return chunks.join("\n\n");
@@ -575,7 +576,9 @@ async function createMainWindow() {
             }
             const js = readEnabledPluginsJs();
             if (js) {
-                mainWindow.webContents.executeJavaScript(js, true).catch(() => {});
+                mainWindow.webContents.executeJavaScript(js, true).catch((err) => {
+                    console.error("[Would Discord] Plugin inject error:", err?.message || err);
+                });
             }
         }
         if (smokeTest) {
