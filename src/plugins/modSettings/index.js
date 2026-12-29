@@ -338,10 +338,21 @@
         }).join('')
       : '<div style="font-size:12px;color:var(--text-muted,#b8a9ac)">Истории правок пока нет.</div>';
     var mlHooked = ml && typeof ml.isHooked === 'function' ? ml.isHooked() : false;
+    var mlMarker = ml && typeof ml.getMarker === 'function' ? ml.getMarker() : '✕';
+    var mlMarkerOpts = [
+      { id: '✕', label: '✕ Крестик' },
+      { id: '🗑', label: '🗑 Корзина' },
+      { id: '⚠', label: '⚠ Внимание' },
+      { id: '⊘', label: '⊘ Запрет' },
+      { id: 'удалено', label: 'Текст «удалено»' }
+    ].map(function (m) {
+      return '<option value="' + escHtml(m.id) + '"' + (mlMarker === m.id ? ' selected' : '') + '>' + escHtml(m.label) + '</option>';
+    }).join('');
     var msgLogSecHtml = ml
       ? '<div class="wd-ms-sec" data-wd-sec="logs">' +
           '<h3>Логи сообщений (Anti-Delete + Anti-Edit)</h3>' +
           '<div class="wd-ms-row"><span>Сохранять удалённые и изменённые сообщения</span><input id="wdMsgLogEn" type="checkbox"' + (mlEnabled ? ' checked' : '') + '></div>' +
+          '<div class="wd-ms-row"><span>Знак удалённого сообщения в чате</span><select id="wdMsgLogMarker">' + mlMarkerOpts + '</select></div>' +
           '<div class="wd-ms-row" style="justify-content:space-between;margin-top:8px">' +
             '<span style="font-size:11px;color:' + (mlHooked ? '#8dd1b0' : '#f4c974') + '">' + (mlHooked ? 'Перехват активен · удалённые остаются в чате' : 'Ожидание подключения к Discord...') + '</span>' +
             '<button id="wdMsgLogClear" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Очистить логи</button>' +
@@ -519,9 +530,15 @@
       refreshView();
     });
 
-    box.querySelectorAll('select:not(#wdVoiceStrat):not(#wdTlsModeSel), input[type=checkbox]:not(#wdMsgLogEn)').forEach(function (el) {
+    box.querySelectorAll('select:not(#wdVoiceStrat):not(#wdTlsModeSel):not(#wdMsgLogMarker), input[type=checkbox]:not(#wdMsgLogEn)').forEach(function (el) {
       el.addEventListener('change', applyChanges);
     });
+    var msgLogMarkerSel = box.querySelector('#wdMsgLogMarker');
+    if (msgLogMarkerSel && ml && typeof ml.setMarker === 'function') {
+      msgLogMarkerSel.addEventListener('change', function () {
+        ml.setMarker(msgLogMarkerSel.value);
+      });
+    }
     var tlsModeSel = box.querySelector('#wdTlsModeSel');
     if (tlsModeSel && wd && typeof wd.setTlsSplitMode === 'function') {
       tlsModeSel.addEventListener('change', function () {

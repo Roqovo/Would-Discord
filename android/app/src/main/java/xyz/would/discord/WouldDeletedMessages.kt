@@ -33,8 +33,17 @@ object WouldDeletedMessages {
         val editedAtMs: Long,
     )
 
+    val DELETED_MARKERS: List<Pair<String, String>> = listOf(
+        "✕" to "Крестик",
+        "🗑" to "Корзина",
+        "⚠" to "Внимание",
+        "⊘" to "Запрет",
+        "удалено" to "Текст",
+    )
+
     private const val PREFS = "would_deleted_messages"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_MARKER = "deleted_marker"
     private const val KEY_IDS = "deleted_ids"
     private const val KEY_EDITED_IDS = "edited_ids"
     private const val KEY_LOGS = "deleted_logs_json"
@@ -44,6 +53,7 @@ object WouldDeletedMessages {
     private const val MAX_EDITS = 200
     private const val MAX_AUTHOR_LEN = 64
     private const val MAX_CONTENT_LEN = 500
+    private const val DEFAULT_MARKER = "✕"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -52,6 +62,9 @@ object WouldDeletedMessages {
     private val editedIds = ConcurrentHashMap.newKeySet<Long>()
     private val _enabled = MutableStateFlow(true)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
+    private val _marker = MutableStateFlow(DEFAULT_MARKER)
+    val marker: StateFlow<String> = _marker.asStateFlow()
 
     private val _logs = MutableStateFlow<List<DeletedRecord>>(emptyList())
     val logs: StateFlow<List<DeletedRecord>> = _logs.asStateFlow()
@@ -64,6 +77,8 @@ object WouldDeletedMessages {
         val sp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = sp
         _enabled.value = sp.getBoolean(KEY_ENABLED, true)
+        val savedMarker = sp.getString(KEY_MARKER, DEFAULT_MARKER).orEmpty().trim()
+        _marker.value = if (savedMarker.isNotEmpty()) savedMarker.take(12) else DEFAULT_MARKER
 
         deletedIds.clear()
         val rawIds = sp.getString(KEY_IDS, null).orEmpty()
@@ -85,6 +100,15 @@ object WouldDeletedMessages {
     }
 
     fun isEnabled(): Boolean = _enabled.value
+
+    fun getMarker(): String = _marker.value
+
+    @Synchronized
+    fun setMarker(value: String) {
+        val clean = value.trim().take(12).ifEmpty { DEFAULT_MARKER }
+        _marker.value = clean
+        prefs?.edit()?.putString(KEY_MARKER, clean)?.commit()
+    }
 
     @Synchronized
     fun setEnabled(value: Boolean) {

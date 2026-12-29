@@ -285,9 +285,12 @@ class WidgetChatListAdapterItemMessage(
             message.timestamp?.dateTimeMillis ?: 0L,
         )
         itemTimestamp?.text = when {
-            isWouldDeleted -> "$formattedTime · удалено"
+            isWouldDeleted -> "$formattedTime · ${xyz.would.discord.WouldDeletedMessages.getMarker()}"
             isWouldEdited -> "$formattedTime · изменено (в журнале)"
             else -> formattedTime
+        }
+        if (isWouldDeleted) {
+            itemTimestamp?.visibility = View.VISIBLE
         }
         itemTimestamp?.let { configureSilentIcon(it, message.hasFlag(MessageFlags.SUPPRESS_NOTIFICATIONS)) }
 

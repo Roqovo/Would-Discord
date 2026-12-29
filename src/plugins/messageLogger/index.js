@@ -13,6 +13,8 @@
   }
 
   var STORAGE_KEY = 'wd.messageLogger';
+  var DELETED_MARKERS = ['✕', '🗑', '⚠', '⊘', 'удалено'];
+  var DEFAULT_MARKER = '✕';
   var MAX_IDS = 2000;
   var MAX_LOGS = 200;
   var MAX_EDITS = 200;
@@ -37,6 +39,7 @@
 
   var state = {
     enabled: true,
+    deletedMarker: DEFAULT_MARKER,
     deletedIds: [],
     deleted: [],
     edits: []
@@ -51,6 +54,7 @@
       var raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
       state.enabled = raw.enabled !== false;
+      state.deletedMarker = clampStr(raw.deletedMarker || DEFAULT_MARKER, 12) || DEFAULT_MARKER;
       state.deletedIds = Array.isArray(raw.deletedIds)
         ? raw.deletedIds.map(function (id) { return String(id || '').trim(); }).filter(function (id) { return /^\d{15,22}$/.test(id); }).slice(-MAX_IDS)
         : [];
@@ -70,6 +74,7 @@
       state.deletedIds = Array.from(deletedIdSet).slice(-MAX_IDS);
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         enabled: state.enabled,
+        deletedMarker: state.deletedMarker,
         deletedIds: state.deletedIds,
         deleted: state.deleted,
         edits: state.edits
@@ -138,10 +143,15 @@
       row.setAttribute('data-wd-deleted', '1');
       row.removeAttribute('data-wd-edited');
       var contentNode = document.getElementById('message-content-' + messageId) || row.querySelector('[class*="messageContent_"]');
-      if (contentNode && !row.querySelector('.wd-ml-del-badge')) {
+      var existingBadge = row.querySelector('.wd-ml-del-badge');
+      var markerText = state.deletedMarker || DEFAULT_MARKER;
+      if (existingBadge) {
+        if (existingBadge.textContent !== markerText) existingBadge.textContent = markerText;
+      } else if (contentNode) {
         var tag = document.createElement('span');
         tag.className = 'wd-ml-del-badge';
-        tag.textContent = 'удалено';
+        tag.textContent = markerText;
+        tag.title = 'Сообщение было удалено';
         contentNode.appendChild(tag);
       }
       return;
@@ -439,6 +449,15 @@
     isEnabled: function () { return Boolean(state.enabled); },
     setEnabled: function (val) {
       state.enabled = Boolean(val);
+      persistState();
+    },
+    markers: DELETED_MARKERS.slice(),
+    getMarker: function () { return state.deletedMarker || DEFAULT_MARKER; },
+    setMarker: function (val) {
+      state.deletedMarker = clampStr(val || DEFAULT_MARKER, 12) || DEFAULT_MARKER;
+      document.querySelectorAll('.wd-ml-del-badge').forEach(function (el) {
+        el.textContent = state.deletedMarker;
+      });
       persistState();
     },
     isHooked: function () { return subscribed; },

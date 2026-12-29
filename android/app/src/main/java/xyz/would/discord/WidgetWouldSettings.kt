@@ -850,12 +850,13 @@ private fun PluginsSection(
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     val antiDeleteEnabled by WouldDeletedMessages.enabled.collectAsState()
+    val deletedMarker by WouldDeletedMessages.marker.collectAsState()
     val deletedLogs by WouldDeletedMessages.logs.collectAsState()
     val editedLogs by WouldDeletedMessages.edits.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ExpressiveCard(
             title = "Сохранение удалённых и изменённых сообщений",
-            subtitle = "Anti-Delete + Anti-Edit: удалённые остаются в чате с меткой «удалено», а старые версии правок пишутся в журнал.",
+            subtitle = "Anti-Delete + Anti-Edit: удалённые остаются в чате с выбранным знаком ($deletedMarker), а старые версии правок пишутся в журнал.",
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -875,6 +876,38 @@ private fun PluginsSection(
                     onCheckedChange = { WouldDeletedMessages.setEnabled(it) },
                     colors = SwitchDefaults.colors(checkedTrackColor = Color(state.accentColor)),
                 )
+            }
+            Text("Знак удалённого сообщения", color = WouldColors.TextMuted, fontSize = 12.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WouldDeletedMessages.DELETED_MARKERS.forEach { (symbol, label) ->
+                    val selected = deletedMarker == symbol
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) Color(state.accentColor).copy(alpha = 0.25f) else WouldColors.SurfaceContainerHigh)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) Color(state.accentColor) else WouldColors.OutlineSubtle,
+                                shape = RoundedCornerShape(10.dp),
+                            )
+                            .clickable {
+                                WouldDeletedMessages.setMarker(symbol)
+                                com.discord.plugins.PluginUiRegistry.notifyMessagesChanged()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (symbol == "удалено") label else symbol,
+                            color = if (selected) WouldColors.TextPrimary else WouldColors.TextMuted,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
             }
             if (deletedLogs.isNotEmpty()) {
                 HorizontalDivider(color = WouldColors.OutlineSubtle)
