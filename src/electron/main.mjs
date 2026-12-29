@@ -31,6 +31,8 @@ const APP_ICON_DEFS = [
     { id: "minimal-light", label: "Светлая минимал" }
 ];
 const USER_PLUGINS_FILE = path.join(APP_DATA_DIR, "user-plugins.json");
+const MESSAGE_LOG_FILE = path.join(APP_DATA_DIR, "message-logger.json");
+const MAX_MESSAGE_LOG_BYTES = 2 * 1024 * 1024;
 
 function resolveAppIconPath(iconId) {
     const clean = APP_ICON_DEFS.some((x) => x.id === iconId) ? iconId : "would-red";
@@ -853,6 +855,34 @@ handleTrusted("would:save-user-plugins", (_ev, list) => {
     fs.mkdirSync(APP_DATA_DIR, { recursive: true });
     fs.writeFileSync(USER_PLUGINS_FILE, JSON.stringify(clean, null, 2), "utf8");
     return clean;
+});
+
+handleTrusted("would:get-message-log", () => {
+    const data = readJsonSafe(MESSAGE_LOG_FILE);
+    return (data && typeof data === "object" && !Array.isArray(data)) ? data : null;
+});
+
+handleTrusted("would:save-message-log", (_ev, raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return { ok: false };
+    }
+    const clean = {
+        enabled: raw.enabled !== false,
+        deletedMarker: typeof raw.deletedMarker === "string" ? raw.deletedMarker.trim().slice(0, 12) || "✕" : "✕",
+        deletedIds: Array.isArray(raw.deletedIds)
+            ? raw.deletedIds.map((id) => String(id || "").trim()).filter((id) => /^\d{15,22}$/.test(id)).slice(-2000)
+            : [],
+        deleted: Array.isArray(raw.deleted) ? raw.deleted.slice(0, 200) : [],
+        edits: Array.isArray(raw.edits) ? raw.edits.slice(0, 200) : []
+    };
+    const json = JSON.stringify(clean);
+    if (Buffer.byteLength(json, "utf8") > MAX_MESSAGE_LOG_BYTES) {
+        clean.deleted = clean.deleted.slice(0, 100);
+        clean.edits = clean.edits.slice(0, 100);
+    }
+    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
+    fs.writeFileSync(MESSAGE_LOG_FILE, JSON.stringify(clean), "utf8");
+    return { ok: true };
 });
 
 handleTrusted("would:open-external", (_ev, rawUrl) => {

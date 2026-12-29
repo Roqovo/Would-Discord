@@ -127,36 +127,96 @@
     };
   }
 
-  function loadState() {
-    try {
-      var raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  function applyLoadedState(raw, mergeOnly) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    if (!mergeOnly) {
       state.enabled = raw.enabled !== false;
       state.deletedMarker = clampStr(raw.deletedMarker || DEFAULT_MARKER, 12) || DEFAULT_MARKER;
-      state.deletedIds = Array.isArray(raw.deletedIds)
-        ? raw.deletedIds.map(function (id) { return String(id || '').trim(); }).filter(function (id) { return SNOWFLAKE_RE.test(id); }).slice(-MAX_IDS)
-        : [];
-      state.deleted = Array.isArray(raw.deleted) ? raw.deleted.slice(0, MAX_LOGS) : [];
-      state.edits = Array.isArray(raw.edits) ? raw.edits.slice(0, MAX_EDITS) : [];
+    }
+    var loadedIds = Array.isArray(raw.deletedIds)
+      ? raw.deletedIds.map(function (id) { return String(id || '').trim(); }).filter(function (id) { return SNOWFLAKE_RE.test(id); })
+      : [];
+    var loadedDeleted = Array.isArray(raw.deleted) ? raw.deleted.slice(0, MAX_LOGS) : [];
+    var loadedEdits = Array.isArray(raw.edits) ? raw.edits.slice(0, MAX_EDITS) : [];
+
+    if (mergeOnly && (state.deleted.length || state.edits.length)) {
+      var seenDel = new Set(state.deleted.map(function (r) { return r && r.messageId; }));
+      loadedDeleted.forEach(function (r) {
+        if (r && r.messageId && !seenDel.has(r.messageId)) {
+          state.deleted.push(r);
+          seenDel.add(r.messageId);
+        }
+      });
+      state.deleted = state.deleted.slice(0, MAX_LOGS);
+      var seenEd = new Set(state.edits.map(function (r) { return r && (r.messageId + ':' + r.editedAtMs); }));
+      loadedEdits.forEach(function (r) {
+        var key = r && (r.messageId + ':' + r.editedAtMs);
+        if (key && !seenEd.has(key)) {
+          state.edits.push(r);
+          seenEd.add(key);
+        }
+      });
+      state.edits = state.edits.slice(0, MAX_EDITS);
+      loadedIds.forEach(function (id) { deletedIdSet.add(id); });
+      state.deletedIds = Array.from(deletedIdSet).slice(-MAX_IDS);
+    } else {
+      state.deletedIds = loadedIds.slice(-MAX_IDS);
+      state.deleted = loadedDeleted;
+      state.edits = loadedEdits;
       deletedIdSet = new Set(state.deletedIds);
-      latestEditById.clear();
-      for (var i = state.edits.length - 1; i >= 0; i--) {
-        var ed = state.edits[i];
-        if (ed && ed.messageId) latestEditById.set(String(ed.messageId), ed);
+    }
+    state.deleted.forEach(function (r) {
+      if (r && r.messageId && SNOWFLAKE_RE.test(String(r.messageId))) {
+        deletedIdSet.add(String(r.messageId));
+      }
+    });
+    latestEditById.clear();
+    for (var i = state.edits.length - 1; i >= 0; i--) {
+      var ed = state.edits[i];
+      if (ed && ed.messageId) latestEditById.set(String(ed.messageId), ed);
+    }
+    scheduleDomScan();
+    listeners.forEach(function (fn) { try { fn(); } catch (e) {} });
+  }
+
+  function loadState() {
+    try {
+      if (typeof window.localStorage !== 'undefined' && window.localStorage) {
+        var raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || 'null');
+        if (raw) applyLoadedState(raw, false);
+      }
+    } catch (e) {}
+    try {
+      var wd = window.WouldDiscord;
+      if (wd && typeof wd.getMessageLog === 'function') {
+        var hadLocal = state.deleted.length > 0 || state.edits.length > 0;
+        Promise.resolve(wd.getMessageLog()).then(function (diskRaw) {
+          if (!diskRaw || !running) return;
+          applyLoadedState(diskRaw, hadLocal);
+        }).catch(function () {});
       }
     } catch (e) {}
   }
 
   function persistState() {
+    state.deletedIds = Array.from(deletedIdSet).slice(-MAX_IDS);
+    var payload = {
+      enabled: state.enabled,
+      deletedMarker: state.deletedMarker,
+      deletedIds: state.deletedIds,
+      deleted: state.deleted,
+      edits: state.edits
+    };
     try {
-      state.deletedIds = Array.from(deletedIdSet).slice(-MAX_IDS);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        enabled: state.enabled,
-        deletedMarker: state.deletedMarker,
-        deletedIds: state.deletedIds,
-        deleted: state.deleted,
-        edits: state.edits
-      }));
+      if (typeof window.localStorage !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      }
+    } catch (e) {}
+    try {
+      var wd = window.WouldDiscord;
+      if (wd && typeof wd.saveMessageLog === 'function') {
+        Promise.resolve(wd.saveMessageLog(payload)).catch(function () {});
+      }
     } catch (e) {}
     listeners.forEach(function (fn) {
       try { fn(); } catch (e) {}
@@ -489,55 +549,72 @@
     return false;
   }
 
-  function isFluxDispatcherObj(obj) {
+  function isFluxDispatcherObj(obj, strict) {
     if (!obj || typeof obj !== 'object') return false;
     try {
-      return Boolean(
-        typeof safeGet(obj, 'dispatch') === 'function' &&
+      var hasCore = typeof safeGet(obj, 'dispatch') === 'function' &&
         typeof safeGet(obj, 'subscribe') === 'function' &&
-        typeof safeGet(obj, 'unsubscribe') === 'function' &&
-        (
-          typeof safeGet(obj, 'addInterceptor') === 'function' ||
-          Array.isArray(safeGet(obj, '_interceptors')) ||
-          safeGet(obj, '_actionHandlers') ||
-          safeGet(obj, '_subscriptions') ||
-          safeGet(obj, '_orderedActionHandlers') ||
-          safeGet(obj, '_currentDispatchActionType') !== undefined
-        )
-      );
+        typeof safeGet(obj, 'unsubscribe') === 'function';
+      if (!hasCore) return false;
+      var hasInterceptorApi = typeof safeGet(obj, 'addInterceptor') === 'function' &&
+        Array.isArray(safeGet(obj, '_interceptors'));
+      var hasInternals = Boolean(safeGet(obj, '_actionHandlers')) && Boolean(safeGet(obj, '_subscriptions'));
+      if (strict) {
+        return hasInterceptorApi && Boolean(safeGet(obj, '_actionHandlers') || safeGet(obj, '_subscriptions') || safeGet(obj, '_currentDispatchActionType') !== undefined);
+      }
+      return hasInterceptorApi || hasInternals;
     } catch (e) {
       return false;
     }
   }
 
-  function findFluxDispatcher() {
-    try {
-      var chunk = window.webpackChunkdiscord_app;
-      if (!chunk || typeof chunk.push !== 'function') return null;
-      var req = null;
-      chunk.push([[Symbol('wd_ml_find')], {}, function (r) { req = r; }]);
-      if (!req || !req.c) return null;
-      var modules = req.c;
+  function scanReqsForDispatcher(reqs, strict) {
+    var candidateKeys = ['h', 'default', 'A', 'Z', 'ZP'];
+    for (var ri = 0; ri < reqs.length; ri++) {
+      var modules = reqs[ri].c;
+      if (!modules || typeof modules !== 'object') continue;
       var keys = Object.keys(modules);
       for (var k = 0; k < keys.length; k++) {
         var mod = modules[keys[k]];
         var exp = safeGet(mod, 'exports');
         if (!exp || (typeof exp !== 'object' && typeof exp !== 'function')) continue;
-        if (isFluxDispatcherObj(exp)) return exp;
-        var candidateKeys = ['h', 'default', 'A', 'Z', 'ZP'];
+        if (isFluxDispatcherObj(exp, strict)) return exp;
         for (var ci = 0; ci < candidateKeys.length; ci++) {
           var cv = safeGet(exp, candidateKeys[ci]);
-          if (isFluxDispatcherObj(cv)) return cv;
+          if (isFluxDispatcherObj(cv, strict)) return cv;
         }
         var expKeys = [];
         try { expKeys = Object.keys(exp); } catch (e) { expKeys = []; }
         if (expKeys.length <= 30) {
           for (var j = 0; j < expKeys.length; j++) {
             var v = safeGet(exp, expKeys[j]);
-            if (isFluxDispatcherObj(v)) return v;
+            if (isFluxDispatcherObj(v, strict)) return v;
           }
         }
       }
+    }
+    return null;
+  }
+
+  function findFluxDispatcher() {
+    try {
+      var chunk = window.webpackChunkdiscord_app;
+      if (!chunk || typeof chunk.push !== 'function') return null;
+      var reqs = [];
+      chunk.push([[Symbol('wd_ml_find')], {}, function (r) {
+        if (r && r.c) reqs.push(r);
+      }]);
+      if (!reqs.length) return null;
+      // Discord chains multiple webpack runtimes onto webpackChunkdiscord_app.push;
+      // the last callback is libdiscore (tiny cache), while web.*.js has thousands of modules.
+      reqs.sort(function (a, b) {
+        return Object.keys(b.c).length - Object.keys(a.c).length;
+      });
+      // Pass 1: strictly match real FluxDispatcher with addInterceptor + _interceptors
+      var real = scanReqsForDispatcher(reqs, true);
+      if (real) return real;
+      // Pass 2: fallback requiring both _actionHandlers and _subscriptions
+      return scanReqsForDispatcher(reqs, false);
     } catch (e) {}
     return null;
   }
