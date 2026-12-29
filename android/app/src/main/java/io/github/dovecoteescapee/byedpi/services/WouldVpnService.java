@@ -200,9 +200,11 @@ public final class WouldVpnService extends VpnService {
 
             Builder builder = new Builder()
                 .setSession("Would Discord")
+                .setBlocking(false)
                 .addAddress("10.10.10.10", 32)
                 .addRoute("0.0.0.0", 0)
                 .addDnsServer("1.1.1.1")
+                .addDnsServer("1.0.0.1")
                 .addDnsServer("8.8.8.8")
                 .addDnsServer("94.140.14.14")
                 .setMtu(1500);
@@ -233,6 +235,8 @@ public final class WouldVpnService extends VpnService {
             File cfg = new File(getCacheDir(), "would-tun2socks.yml");
             String yaml = "misc:\n" +
                 "  task-stack-size: 81920\n" +
+                "  connect-timeout: 5000\n" +
+                "  read-write-timeout: 60000\n" +
                 "socks5:\n" +
                 "  mtu: 1500\n" +
                 "  address: 127.0.0.1\n" +
@@ -287,7 +291,10 @@ public final class WouldVpnService extends VpnService {
                             try {
                                 int raw = extractRawFd(fd);
                                 if (raw >= 0) {
-                                    protect(raw);
+                                    boolean ok = protect(raw);
+                                    if (!ok) {
+                                        Log.w(TAG, "protect(" + raw + ") returned false");
+                                    }
                                 }
                             } finally {
                                 try {

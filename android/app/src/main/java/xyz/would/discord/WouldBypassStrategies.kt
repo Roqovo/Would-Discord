@@ -37,6 +37,18 @@ object WouldBypassStrategies {
             args = listOf("--oob", "1", "--split", "1", "--tlsrec", "1+s", "--auto=torst", "--udp-fake", "5"),
         ),
         Strategy(
+            id = "voice_udp_strong",
+            title = "Голос + Чат (усиленный UDP для звонков)",
+            subtitle = "OOB + Split + TLS-Rec + 8 UDP fake для капризных провайдеров",
+            args = listOf("--oob", "1", "--split", "1", "--tlsrec", "1+s", "--auto=torst", "--udp-fake", "8"),
+        ),
+        Strategy(
+            id = "voice_no_udp_fake",
+            title = "Голос без UDP-фейков (если в звонке тишина)",
+            subtitle = "OOB + Split + TLS-Rec без лишних UDP-пакетов",
+            args = listOf("--oob", "1", "--split", "1", "--tlsrec", "1+s", "--auto=torst"),
+        ),
+        Strategy(
             id = "ttl_aggressive",
             title = "Агрессивный Fake TTL 4 (жёсткий ТСПУ)",
             subtitle = "Fake TTL 4 + HTTP modify + Disorder + Drop-SACK",

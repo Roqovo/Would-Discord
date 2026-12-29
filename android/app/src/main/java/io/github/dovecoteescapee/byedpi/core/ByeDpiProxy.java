@@ -5,8 +5,28 @@ import java.util.Arrays;
 import java.util.List;
 
 public final class ByeDpiProxy {
+    private static final boolean NATIVE_LOADED;
+    private static final String LOAD_ERROR;
+
     static {
-        System.loadLibrary("byedpi");
+        boolean loaded = false;
+        String err = null;
+        try {
+            System.loadLibrary("byedpi");
+            loaded = true;
+        } catch (Throwable t) {
+            err = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+        }
+        NATIVE_LOADED = loaded;
+        LOAD_ERROR = err;
+    }
+
+    public static boolean isNativeLoaded() {
+        return NATIVE_LOADED;
+    }
+
+    public static String getLoadError() {
+        return LOAD_ERROR;
     }
 
     private volatile int fd = -1;
@@ -25,6 +45,9 @@ public final class ByeDpiProxy {
     }
 
     public synchronized void start(String protectSocketPath, String[] strategyArgs) {
+        if (!NATIVE_LOADED) {
+            throw new IllegalStateException("ByeDPI native lib unavailable: " + LOAD_ERROR);
+        }
         if (fd >= 0) return;
         List<String> args = new ArrayList<>();
         args.add("byedpi");

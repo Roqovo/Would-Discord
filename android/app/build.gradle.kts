@@ -73,7 +73,7 @@ android {
         minSdk = 23
         targetSdk = 36
         versionCode = updateVersionCode
-        versionName = "0.5.5"
+        versionName = "0.5.6"
         resValue("string", "manticord_build_label", "Would ${buildId.get()} ${commitHash.take(8)}")
         buildConfigField("String", "UPDATE_COMMIT_SHA", JsonOutput.toJson(commitHash))
         buildConfigField("long", "UPDATE_COMMIT_TIMESTAMP", "${commitTimestamp}L")
@@ -89,6 +89,9 @@ android {
             storePassword = "manticord"
             keyAlias = "manticord"
             keyPassword = "manticord"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
@@ -99,7 +102,9 @@ android {
     }
 
     packaging {
-        jniLibs.keepDebugSymbols += "**/*.so"
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     buildTypes {
