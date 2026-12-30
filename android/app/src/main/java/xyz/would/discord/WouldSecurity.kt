@@ -76,15 +76,29 @@ object WouldSecurity {
             is Inet4Address -> isPrivateOrReservedIpv4Bytes(addr.address)
             is Inet6Address -> {
                 val b = addr.address
-                // Check IPv4-mapped ::ffff:0:0/96
-                val isV4Mapped = (0 until 10).all { b[it] == 0.toByte() } &&
-                    b[10] == 0xff.toByte() && b[11] == 0xff.toByte()
-                if (isV4Mapped) {
+                // Check IPv4-mapped ::ffff:0:0/96 and IPv4-compatible ::/96
+                val isV4MappedOrCompat = (0 until 10).all { b[it] == 0.toByte() } &&
+                    ((b[10] == 0xff.toByte() && b[11] == 0xff.toByte()) ||
+                        (b[10] == 0.toByte() && b[11] == 0.toByte()))
+                if (isV4MappedOrCompat) {
+                    val v4 = byteArrayOf(b[12], b[13], b[14], b[15])
+                    return isPrivateOrReservedIpv4Bytes(v4)
+                }
+                // Check NAT64 well-known prefix 64:ff9b::/96
+                val isNat64 = b[0] == 0x00.toByte() && b[1] == 0x64.toByte() &&
+                    b[2] == 0xff.toByte() && b[3] == 0x9b.toByte() &&
+                    (4 until 12).all { b[it] == 0.toByte() }
+                if (isNat64) {
                     val v4 = byteArrayOf(b[12], b[13], b[14], b[15])
                     return isPrivateOrReservedIpv4Bytes(v4)
                 }
                 val first = ((b[0].toInt() and 0xFF) shl 8) or (b[1].toInt() and 0xFF)
                 val second = ((b[2].toInt() and 0xFF) shl 8) or (b[3].toInt() and 0xFF)
+                // Check 6to4 2002::/16 (embeds IPv4 in bytes 2..5)
+                if (first == 0x2002) {
+                    val v4 = byteArrayOf(b[2], b[3], b[4], b[5])
+                    return isPrivateOrReservedIpv4Bytes(v4)
+                }
                 if ((first and 0xFE00) == 0xFC00) return true // fc00::/7 ULA
                 if ((first and 0xFFC0) == 0xFE80) return true // fe80::/10 Link-Local
                 if ((first and 0xFF00) == 0xFF00) return true // ff00::/8 Multicast
