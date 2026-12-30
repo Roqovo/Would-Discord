@@ -213,14 +213,21 @@ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
         const encodedCmd = Buffer.from(launcherPs, "utf16le").toString("base64");
 
         await new Promise((resolve, reject) => {
+            let settled = false;
+            const done = (fn, val) => {
+                if (settled) return;
+                settled = true;
+                fn(val);
+            };
             const proc = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encodedCmd], {
                 windowsHide: true
             });
             let stderr = "";
             proc.stderr.on("data", (d) => (stderr += d.toString()));
-            proc.on("exit", (code) => {
-                if (code === 0) resolve();
-                else reject(new Error(stderr.trim() || "Отменён запрос прав администратора (UAC)"));
+            proc.once("error", (err) => done(reject, err));
+            proc.once("exit", (code) => {
+                if (code === 0) done(resolve);
+                else done(reject, new Error(stderr.trim() || "Отменён запрос прав администратора (UAC)"));
             });
         });
 

@@ -119,8 +119,8 @@
       }
     } catch (e) {}
     setTheme('material3', true);
-    stop();
-    start(true);
+    if (running) redraw();
+    else start(true);
     return config;
   }
 
@@ -145,7 +145,7 @@
         if (meta && typeof meta.earlyAdopter === 'boolean') {
           var prev = JSON.stringify(installMeta);
           installMeta = meta;
-          if (running && JSON.stringify(meta) !== prev) { stop(); start(true); }
+          if (running && JSON.stringify(meta) !== prev) redraw();
         }
       }).catch(function () {});
     }
@@ -154,7 +154,7 @@
         if (reg && Array.isArray(reg.badges)) {
           var prevReg = JSON.stringify(registry);
           registry = reg;
-          if (running && JSON.stringify(reg) !== prevReg) { stop(); start(true); }
+          if (running && JSON.stringify(reg) !== prevReg) redraw();
         }
       }).catch(function () {});
     }
@@ -166,9 +166,8 @@
         if (JSON.stringify(nextCfg) !== prevCfg) {
           config = nextCfg;
           if (running) {
-            stop();
-            start(true);
             setTheme(config.theme, true);
+            redraw();
           }
         }
       }).catch(function () {});
@@ -335,7 +334,11 @@
     try { return obj[key]; } catch (e) { return undefined; }
   }
 
+  var lastWebpackScanMs = 0;
   function idFromWebpack() {
+    var now = Date.now();
+    if (now - lastWebpackScanMs < 3000) return null;
+    lastWebpackScanMs = now;
     try {
       var chunk = window.webpackChunkdiscord_app;
       if (!chunk || typeof chunk.push !== 'function') return null;
@@ -473,7 +476,7 @@
       if (combined.indexOf('veteran_2027') === -1) combined.push('veteran_2027');
     }
     s.badges = combined;
-    if (combined.indexOf('supporter') !== -1 && (s.supporterGradient || !hasOwnSafe(users, realId) || !users[realId].nick)) {
+    if (combined.indexOf('supporter') !== -1 && (s.supporterGradient || !hasOwnSafe(users, realId) || !users[realId] || !users[realId].nick)) {
       s.nick = Object.assign({}, s.nick || {}, {
         gradient: ['#ff2e55', '#ffd54a'],
         angle: 90,
@@ -826,14 +829,7 @@
     run();
   }
 
-  function stop() {
-    running = false;
-    api.running = false;
-    scheduled = false;
-    if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
-    if (scheduleTimer) { clearTimeout(scheduleTimer); scheduleTimer = null; }
-    if (observer) { observer.disconnect(); observer = null; }
-    closePopup();
+  function clearDecorations() {
     touched.forEach(function (el) {
       clearEl(el);
       el.classList.remove('wd-frame-host');
@@ -842,6 +838,24 @@
     touched.clear();
     extras.forEach(function (el) { el.remove(); });
     extras.clear();
+  }
+
+  function redraw() {
+    if (!running) return;
+    initTheme();
+    clearDecorations();
+    run();
+  }
+
+  function stop() {
+    running = false;
+    api.running = false;
+    scheduled = false;
+    if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
+    if (scheduleTimer) { clearTimeout(scheduleTimer); scheduleTimer = null; }
+    if (observer) { observer.disconnect(); observer = null; }
+    closePopup();
+    clearDecorations();
     if (styleEl) { styleEl.remove(); styleEl = null; }
   }
 
@@ -849,9 +863,9 @@
     userModifiedConfig = true;
     config = Object.assign({}, config, patch || {});
     persist(config);
-    // перерисовать всё с новыми настройками, не сбрасывая config в памяти
-    stop();
-    start(true);
+    // перерисовываем декорации на месте без удаления <style>, MutationObserver и syncTimer
+    if (running) redraw();
+    else start(true);
     return config;
   }
 
@@ -878,8 +892,9 @@
       if (b && typeof b.refreshBadgeRegistry === 'function') {
         return b.refreshBadgeRegistry().then(function (reg) {
           if (reg && Array.isArray(reg.badges)) {
+            var prevReg = JSON.stringify(registry);
             registry = reg;
-            if (running) { stop(); start(true); }
+            if (running && JSON.stringify(reg) !== prevReg) redraw();
           }
           return registry;
         });

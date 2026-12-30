@@ -23,8 +23,15 @@ function createFakeElement(tag, attrs = {}) {
         classList: {
             add: (...cs) => cs.forEach((c) => classSet.add(c)),
             remove: (...cs) => cs.forEach((c) => classSet.delete(c)),
+            toggle: (c, force) => {
+                const next = force === undefined ? !classSet.has(c) : Boolean(force);
+                if (next) classSet.add(c); else classSet.delete(c);
+                return next;
+            },
             contains: (c) => classSet.has(c)
         },
+        addEventListener() {},
+        removeEventListener() {},
         textContent: attrs.textContent || "",
         title: "",
         dataset: {},
@@ -308,6 +315,29 @@ async function testMessageLogger() {
     fakeDispatcher.dispatch({ type: "MESSAGE_DELETE", id: "200000000000000098" });
     assert.equal(ml2.getDeleted().length, prevDelLen, "Ignored channel deletes (even without channelId) must not be logged");
 
+    // Per-entry removal for deleted and edit records
+    assert.equal(ml2.removeDeleted("200000000000000021"), true, "removeDeleted must delete matching entry");
+    assert.equal(ml2.getDeleted().some((r) => r.messageId === "200000000000000021"), false);
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_CREATE",
+        channelId: "100000000000000001",
+        message: { id: "200000000000000050", channel_id: "100000000000000001", content: "v1", author: { id: "300000000000000003", username: "bob" } }
+    });
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_UPDATE",
+        channelId: "100000000000000001",
+        message: { id: "200000000000000050", channel_id: "100000000000000001", content: "v2", author: { id: "300000000000000003", username: "bob" } }
+    });
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_UPDATE",
+        channelId: "100000000000000001",
+        message: { id: "200000000000000050", channel_id: "100000000000000001", content: "v3", author: { id: "300000000000000003", username: "bob" } }
+    });
+    const editEntries = ml2.getEdits().filter((r) => r.messageId === "200000000000000050");
+    assert.equal(editEntries.length, 2, "Multiple edits must retain full edit chain");
+    assert.equal(ml2.removeEdit("200000000000000050", editEntries[0].editedAtMs), true, "removeEdit must delete only targeted version");
+    assert.equal(ml2.getEdits().filter((r) => r.messageId === "200000000000000050").length, 1);
+
     ml2.stop();
     console.log("[PASS] messageLogger (multi-runtime, decoy skip, IPC without localStorage, reinject asc/desc)");
 }
@@ -339,6 +369,7 @@ async function testProfileStyle() {
         }
     };
 
+    const obsStats = { observes: 0, disconnects: 0 };
     const sandbox = {
         window: null,
         location: { pathname: "/channels/@me" },
@@ -360,7 +391,10 @@ async function testProfileStyle() {
             getInstallMeta: async () => ({ earlyAdopter: true, firstSeenAt: "2026-12-01T00:00:00Z", deadline: "2027-01-31" }),
             getBadgeRegistry: async () => ({ remoteUrl: "", badges: [], userStyles: {} })
         },
-        MutationObserver: class { observe() {} disconnect() {} },
+        MutationObserver: class {
+            observe() { obsStats.observes++; }
+            disconnect() { obsStats.disconnects++; }
+        },
         requestAnimationFrame: (fn) => fn(),
         setTimeout, clearTimeout, setInterval, clearInterval,
         BigInt, Symbol, Map, Set, Promise, Date, Object, Array, String, Boolean, RegExp, JSON, Number, URL, console
@@ -378,6 +412,12 @@ async function testProfileStyle() {
     ps.setTheme("liquidGlass");
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(diskCfg.theme, "liquidGlass", "setTheme must persist to IPC disk storage");
+
+    const obsBefore = { observes: obsStats.observes, disconnects: obsStats.disconnects };
+    ps.setConfig({ accentColor: "#f23044", users: { "444444444444444444": null, "@me": { frame: "gold" } } });
+    assert.equal(obsStats.disconnects, obsBefore.disconnects, "setConfig must redraw in-place without tearing down MutationObserver");
+    assert.equal(obsStats.observes, obsBefore.observes, "setConfig must not recreate MutationObserver");
+    assert.equal(docEl.style.getPropertyValue("--wd-accent"), "#f23044");
 
     ps.resetConfig();
     await new Promise((r) => setTimeout(r, 20));
@@ -450,8 +490,75 @@ async function testAtomicWriteAndProxyHardening() {
     console.log("[PASS] atomic write helper & TLS proxy CONNECT validation");
 }
 
+async function testMobileLayout() {
+    const src = fs.readFileSync(path.join(ROOT, "src/plugins/mobileLayout/index.js"), "utf8");
+    const docEl = createFakeElement("html");
+    docEl.dataset.wdPlatform = "android";
+    const head = createFakeElement("head");
+    const body = createFakeElement("body");
+    const winListeners = {};
+    const docListeners = {};
+    const pageEl = createFakeElement("div");
+
+    const sandbox = {
+        window: null,
+        location: { pathname: "/channels/@me" },
+        innerWidth: 390,
+        innerHeight: 844,
+        visualViewport: {
+            height: 844,
+            addEventListener: () => {},
+            removeEventListener: () => {}
+        },
+        document: {
+            head,
+            body,
+            activeElement: null,
+            documentElement: docEl,
+            createElement: (tag) => createFakeElement(tag),
+            querySelector: (sel) => (String(sel).includes("base_") ? pageEl : null),
+            querySelectorAll: () => [],
+            addEventListener: (ev, fn) => { (docListeners[ev] ||= []).push(fn); },
+            removeEventListener: (ev, fn) => {
+                if (docListeners[ev]) docListeners[ev] = docListeners[ev].filter((f) => f !== fn);
+            }
+        },
+        MutationObserver: class { observe() {} disconnect() {} },
+        requestAnimationFrame: (fn) => fn(),
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        Object, Array, String, Boolean, Math, console
+    };
+    sandbox.window = sandbox;
+    sandbox.addEventListener = (ev, fn) => { (winListeners[ev] ||= []).push(fn); };
+    sandbox.removeEventListener = (ev, fn) => {
+        if (winListeners[ev]) winListeners[ev] = winListeners[ev].filter((f) => f !== fn);
+    };
+
+    vm.runInNewContext(src, sandbox);
+    assert.equal(docEl.dataset.wdMobBar, "1", "Bottom nav bar must show in portrait mode");
+
+    // Simulate portrait -> landscape rotation (height shrinks from 844 -> 390, width grows 390 -> 844)
+    sandbox.innerWidth = 844;
+    sandbox.innerHeight = 390;
+    sandbox.visualViewport.height = 390;
+    (winListeners.resize || []).forEach((fn) => fn());
+    assert.equal(docEl.dataset.wdMobBar, "1", "Bottom nav bar must stay visible after rotating to landscape");
+
+    // Simulate software keyboard opening in landscape
+    sandbox.visualViewport.height = 180;
+    (winListeners.resize || []).forEach((fn) => fn());
+    assert.equal(docEl.dataset.wdMobBar, undefined, "Bottom nav bar must hide when keyboard shrinks viewport");
+
+    sandbox.__wdMobileLayout.stop();
+    assert.equal((winListeners.resize || []).length, 0, "stop() must remove resize listener");
+    assert.equal((winListeners.orientationchange || []).length, 0, "stop() must remove orientationchange listener");
+    assert.equal(sandbox.__wdMobileLayout.running, false);
+    console.log("[PASS] mobileLayout (landscape rotation baseScreenH update, keyboard hide, clean stop)");
+}
+
 await testMessageLogger();
 await testProfileStyle();
 await testPluginManager();
+await testMobileLayout();
 await testAtomicWriteAndProxyHardening();
 console.log("[PASS] All plugin & persistence tests passed!");

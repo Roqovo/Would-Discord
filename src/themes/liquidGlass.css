@@ -53,6 +53,14 @@ html[data-wd-theme="liquidGlass"] [class*="modeSelected_"] {
   box-shadow: inset 0 1px 0 rgba(255,255,255,.35);
 }
 html[data-wd-theme="liquidGlass"] [class*="lookFilled_"][class*="colorBrand_"] {
-  background: linear-gradient(180deg, rgba(160,200,255,.95), rgba(105,155,255,.9));
-  color: var(--wd-on-accent); box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 4px 14px rgba(90,140,255,.35);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wd-accent) 82%, white), var(--wd-accent));
+  color: var(--wd-on-accent); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 4px 14px color-mix(in srgb, var(--wd-accent) 38%, transparent);
+}
+html[data-wd-theme="liquidGlass"] .wd-ms-modal {
+  background: rgba(16, 20, 32, .90);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+}
+html[data-wd-theme="liquidGlass"] .wd-ms-modal .wd-ms-tabs {
+  background: rgba(16, 20, 32, .96);
 }

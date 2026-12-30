@@ -359,20 +359,32 @@
           return '<div class="wd-ms-item" data-wd-log-item="1" data-wd-log-q="' + escHtml(searchTxt) + '" style="flex-direction:column;align-items:flex-start;gap:4px">' +
             '<div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px">' +
               '<span style="font-size:11px;color:#ff8a95"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.deletedAtMs)) + '</span>' +
-              '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-copy-text="' + escHtml(r.content || '') + '" style="padding:2px 8px;font-size:10px">Копировать</button>' +
+              '<div style="display:flex;align-items:center;gap:4px">' +
+                '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-copy-text="' + escHtml(r.content || '') + '" style="padding:2px 8px;font-size:10px">Копировать</button>' +
+                (typeof ml.removeDeleted === 'function' ? '<button type="button" class="wd-ms-del" data-wd-log-rm-del="' + escHtml(r.messageId || '') + '" title="Удалить запись">×</button>' : '') +
+              '</div>' +
             '</div>' +
             '<div style="font-size:12px;word-break:break-word;white-space:pre-wrap">' + escHtml(r.content || '[пусто]') + '</div>' +
             attHtml +
           '</div>';
         }).join('')
       : '<div style="font-size:12px;color:var(--text-muted,#b8a9ac)">Удалённых сообщений пока нет.</div>';
+    var editCountByMid = Object.create(null);
+    mlEdits.forEach(function (er) {
+      if (er && er.messageId) editCountByMid[er.messageId] = (editCountByMid[er.messageId] || 0) + 1;
+    });
     var editedListHtml = mlEdits.length
       ? mlEdits.slice(0, 50).map(function (r) {
           var searchTxt = (String(r.authorName || '') + ' ' + String(r.oldContent || '') + ' ' + String(r.newContent || '')).toLowerCase();
+          var chainCount = (r && r.messageId && editCountByMid[r.messageId]) || 1;
+          var chainPill = chainCount > 1 ? ' <span style="padding:1px 5px;border-radius:999px;background:rgba(255,213,74,.18);font-size:10px;color:#ffd54a">×' + chainCount + '</span>' : '';
           return '<div class="wd-ms-item" data-wd-log-item="1" data-wd-log-q="' + escHtml(searchTxt) + '" style="flex-direction:column;align-items:flex-start;gap:4px">' +
             '<div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px">' +
-              '<span style="font-size:11px;color:#ffd54a"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.editedAtMs)) + '</span>' +
-              '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-copy-text="' + escHtml(r.oldContent || '') + '" style="padding:2px 8px;font-size:10px">Копир. «Было»</button>' +
+              '<span style="font-size:11px;color:#ffd54a"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.editedAtMs)) + chainPill + '</span>' +
+              '<div style="display:flex;align-items:center;gap:4px">' +
+                '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-copy-text="' + escHtml(r.oldContent || '') + '" style="padding:2px 8px;font-size:10px">Копир. «Было»</button>' +
+                (typeof ml.removeEdit === 'function' ? '<button type="button" class="wd-ms-del" data-wd-log-rm-edit="' + escHtml(r.messageId || '') + '" data-wd-log-rm-ts="' + escHtml(r.editedAtMs || '') + '" title="Удалить запись">×</button>' : '') +
+              '</div>' +
             '</div>' +
             '<div style="font-size:11px;color:#ff8a95;word-break:break-word">Было: ' + escHtml(r.oldContent) + '</div>' +
             '<div style="font-size:12px;word-break:break-word">Стало: ' + escHtml(r.newContent) + '</div>' +
@@ -793,6 +805,20 @@
           btn.textContent = 'Скопировано!';
           setTimeout(function () { btn.textContent = orig; }, 1200);
         } catch (e) {}
+      });
+    });
+    box.querySelectorAll('[data-wd-log-rm-del]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!ml || typeof ml.removeDeleted !== 'function') return;
+        ml.removeDeleted(btn.getAttribute('data-wd-log-rm-del') || '');
+        refreshView();
+      });
+    });
+    box.querySelectorAll('[data-wd-log-rm-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!ml || typeof ml.removeEdit !== 'function') return;
+        ml.removeEdit(btn.getAttribute('data-wd-log-rm-edit') || '', btn.getAttribute('data-wd-log-rm-ts') || '');
+        refreshView();
       });
     });
     box.querySelectorAll('[data-wd-open-url]').forEach(function (btn) {

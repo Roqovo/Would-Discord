@@ -26,6 +26,11 @@
   var touchStartX = null;
   var touchStartY = null;
   var baseScreenH = window.innerHeight || 800;
+  var baseScreenW = window.innerWidth || 360;
+  var settingsPollTimer = null;
+  var drawerSyncTimer = null;
+  var closeNavTimer = null;
+  var running = false;
 
   var CSS = [
     'html[data-wd-platform="android"],html[data-wd-platform="android"] body{max-width:100vw!important;overflow-x:hidden!important;-webkit-tap-highlight-color:transparent}',
@@ -62,14 +67,14 @@
     'html[data-wd-platform="android"] [class*="hamburger_"]{display:inline-flex!important;align-items:center!important;justify-content:center!important;min-width:36px!important;min-height:36px!important;margin-inline:0 6px!important}',
     'html[data-wd-platform="android"] [class*="btnHamburger_"]{transform:scale(.46)!important;margin:0 -8px!important}',
     '.wd-mob-menu-btn{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:36px;height:34px;border-radius:10px;cursor:pointer;color:var(--interactive-normal,#dbdee1);background:rgba(255,255,255,.07);font-size:17px;line-height:1;flex:0 0 auto;margin-inline:0 8px}',
-    '.wd-mob-menu-btn:active{background:rgba(141,209,176,.22);color:#fff}',
+    '.wd-mob-menu-btn:active{background:color-mix(in srgb,var(--wd-user-accent,#f23044) 24%,transparent);color:#fff}',
 
     /* Нижняя мобильная панель навигации */
     '.wd-mob-tabbar{position:fixed;left:0;right:0;bottom:0;height:52px;z-index:938;display:none;align-items:stretch;background:var(--background-base-lowest,#141218);border-top:1px solid rgba(255,255,255,.09);padding-bottom:env(safe-area-inset-bottom,0px);box-sizing:border-box}',
     'html[data-wd-platform="android"][data-wd-mob-bar="1"] .wd-mob-tabbar{display:flex}',
     '.wd-mob-tab-btn{all:unset;box-sizing:border-box;flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:600;color:var(--text-muted,#949ba4);cursor:pointer;font-family:var(--font-primary,sans-serif)}',
     '.wd-mob-tab-btn .wd-tab-ico{font-size:17px;line-height:1}',
-    '.wd-mob-tab-btn.wd-active,.wd-mob-tab-btn:active{color:#8dd1b0}',
+    '.wd-mob-tab-btn.wd-active,.wd-mob-tab-btn:active{color:var(--wd-user-accent,#f23044)}',
 
     /* Чистый мобильный вид: убираем десктопный мусор */
     'html[data-wd-platform="android"] [class*="nowPlayingColumn_"]{display:none!important}',
@@ -141,7 +146,11 @@
     } else {
       document.documentElement.dataset.wdDrawer = 'open';
     }
-    setTimeout(syncSidebarAttrs, 20);
+    if (drawerSyncTimer) clearTimeout(drawerSyncTimer);
+    drawerSyncTimer = setTimeout(function () {
+      drawerSyncTimer = null;
+      if (running) syncSidebarAttrs();
+    }, 20);
   }
 
   function closeDrawer() {
@@ -161,15 +170,28 @@
     else openDrawer();
   }
 
-  function isKeyboardOpen() {
+  function isTextInputFocused() {
     var active = document.activeElement;
-    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.getAttribute('role') === 'textbox' || active.isContentEditable)) {
-      return true;
-    }
-    if (window.visualViewport && window.visualViewport.height < baseScreenH - 140) {
-      return true;
-    }
+    return Boolean(active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.getAttribute('role') === 'textbox' || active.isContentEditable));
+  }
+
+  function isKeyboardOpen() {
+    if (isTextInputFocused()) return true;
+    var vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    if (vh && vh < baseScreenH - 140) return true;
     return false;
+  }
+
+  function onWindowResize() {
+    var w = window.innerWidth || baseScreenW;
+    var h = window.innerHeight || baseScreenH;
+    // При повороте экрана или смене режима split-screen обновляем базовую высоту,
+    // чтобы в альбомной ориентации нижняя панель не скрывалась навсегда
+    if (Math.abs(w - baseScreenW) > 60 || (!isTextInputFocused() && h > baseScreenH)) {
+      baseScreenW = w;
+      baseScreenH = h;
+    }
+    updateBottomBarVisibility();
   }
 
   function updateBottomBarVisibility() {
@@ -210,16 +232,20 @@
     }
     // В .is-mobile панели лежат внутри сайдбара — открываем его, ждём монтирования кнопки и переходим в настройки
     openDrawer();
+    if (settingsPollTimer) clearInterval(settingsPollTimer);
     var tries = 0;
-    var poll = setInterval(function () {
+    settingsPollTimer = setInterval(function () {
+      if (!running) { clearInterval(settingsPollTimer); settingsPollTimer = null; return; }
       tries++;
       var g = findGear();
       if (g) {
-        clearInterval(poll);
+        clearInterval(settingsPollTimer);
+        settingsPollTimer = null;
         closeDrawer();
         g.click();
       } else if (tries >= 12) {
-        clearInterval(poll);
+        clearInterval(settingsPollTimer);
+        settingsPollTimer = null;
         closeDrawer();
         if (window.__wdModSettings && typeof window.__wdModSettings.open === 'function') {
           window.__wdModSettings.open();
@@ -303,7 +329,10 @@
     if (t.closest('[class*="sidebarList_"]')) {
       var navItem = t.closest('a[href*="/channels/"], [data-list-item-id*="channels"], [class*="channel_"], [class*="link_"]');
       if (navItem && !t.closest('[class*="mainContent_"] [class*="collapse"]')) {
-        setTimeout(function () {
+        if (closeNavTimer) clearTimeout(closeNavTimer);
+        closeNavTimer = setTimeout(function () {
+          closeNavTimer = null;
+          if (!running) return;
           delete document.documentElement.dataset.wdDrawerClosed;
           closeDrawer();
         }, 80);
@@ -365,6 +394,10 @@
   }
 
   function start() {
+    running = true;
+    api.running = true;
+    baseScreenW = window.innerWidth || 360;
+    baseScreenH = window.innerHeight || 800;
     if (!styleEl) {
       styleEl = document.createElement('style');
       styleEl.id = 'wd-mobile-layout-css';
@@ -399,13 +432,20 @@
     document.addEventListener('touchend', onTouchEnd, { passive: true });
     document.addEventListener('focusin', updateBottomBarVisibility, true);
     document.addEventListener('focusout', onFocusOut, true);
+    window.addEventListener('resize', onWindowResize);
+    window.addEventListener('orientationchange', onWindowResize);
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', updateBottomBarVisibility);
     }
   }
 
   function stop() {
+    running = false;
+    api.running = false;
     if (focusOutTimer) { clearTimeout(focusOutTimer); focusOutTimer = null; }
+    if (settingsPollTimer) { clearInterval(settingsPollTimer); settingsPollTimer = null; }
+    if (drawerSyncTimer) { clearTimeout(drawerSyncTimer); drawerSyncTimer = null; }
+    if (closeNavTimer) { clearTimeout(closeNavTimer); closeNavTimer = null; }
     delete document.documentElement.dataset.wdDrawer;
     delete document.documentElement.dataset.wdDrawerClosed;
     delete document.documentElement.dataset.wdSidebarVisible;
@@ -422,12 +462,15 @@
     document.removeEventListener('touchend', onTouchEnd);
     document.removeEventListener('focusin', updateBottomBarVisibility, true);
     document.removeEventListener('focusout', onFocusOut, true);
+    window.removeEventListener('resize', onWindowResize);
+    window.removeEventListener('orientationchange', onWindowResize);
     if (window.visualViewport) {
       window.visualViewport.removeEventListener('resize', updateBottomBarVisibility);
     }
   }
 
-  window.__wdMobileLayout = { running: true, start: start, stop: stop, openDrawer: openDrawer, closeDrawer: closeDrawer };
+  var api = { running: true, start: start, stop: stop, openDrawer: openDrawer, closeDrawer: closeDrawer };
+  window.__wdMobileLayout = api;
 
   if (document.body) start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });

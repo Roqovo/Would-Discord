@@ -143,6 +143,7 @@ async function runTests() {
     for (const s of ZAPRET_STRATEGIES) {
         const args = s.buildArgs();
         assert.ok(args.some((a) => a.includes("50000-65535")), `${s.id} must cover 50000-65535`);
+        assert.ok(args.some((a) => a.includes("3478")), `${s.id} must cover STUN port 3478`);
         for (const a of args) {
             assert.equal(/[^\x20-\x7e]/.test(a), false, `Non-ASCII arg in ${s.id}: ${a}`);
             assert.equal(/\s/.test(a), false, `Whitespace in arg in ${s.id}: ${a}`);

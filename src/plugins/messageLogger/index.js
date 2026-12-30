@@ -873,6 +873,55 @@
     },
     getDeleted: function () { return state.deleted.slice(); },
     getEdits: function () { return state.edits.slice(); },
+    removeDeleted: function (messageId) {
+      var mid = String(messageId || '').trim();
+      if (!mid) return false;
+      var before = state.deleted.length;
+      state.deleted = state.deleted.filter(function (r) { return r && r.messageId !== mid; });
+      var changed = state.deleted.length !== before || deletedIdSet.has(mid);
+      deletedIdSet.delete(mid);
+      var row = document.querySelector('li[id$="-' + mid + '"]');
+      if (row) {
+        row.removeAttribute('data-wd-deleted');
+        var badge = row.querySelector('.wd-ml-del-badge');
+        if (badge) badge.remove();
+      }
+      if (changed) persistState();
+      return changed;
+    },
+    removeEdit: function (messageId, editedAtMs) {
+      var mid = String(messageId || '').trim();
+      var ts = Number(editedAtMs);
+      if (!mid) return false;
+      var before = state.edits.length;
+      var removedOne = false;
+      state.edits = state.edits.filter(function (r) {
+        if (removedOne || !r || r.messageId !== mid) return true;
+        if (Number.isFinite(ts) && r.editedAtMs !== ts) return true;
+        removedOne = true;
+        return false;
+      });
+      if (state.edits.length === before) return false;
+      var nextLatest = null;
+      for (var i = 0; i < state.edits.length; i++) {
+        if (state.edits[i] && state.edits[i].messageId === mid) {
+          nextLatest = state.edits[i];
+          break;
+        }
+      }
+      if (nextLatest) latestEditById.set(mid, nextLatest);
+      else {
+        latestEditById.delete(mid);
+        var row = document.querySelector('li[id$="-' + mid + '"]');
+        if (row) {
+          row.removeAttribute('data-wd-edited');
+          var note = row.querySelector('.wd-ml-edit-note');
+          if (note) note.remove();
+        }
+      }
+      persistState();
+      return true;
+    },
     clearAll: function () {
       deletedIdSet.clear();
       latestEditById.clear();

@@ -54,6 +54,8 @@ html[data-wd-theme] {
   --brand-600: color-mix(in srgb, var(--wd-accent) 80%, black);
   --brand-experiment: var(--wd-accent);
   --brand-new-500: var(--wd-accent);
+  --bg-brand: var(--wd-accent);
+  --background-accent: var(--wd-accent);
   --button-filled-brand-background: var(--wd-accent);
   --button-filled-brand-background-hover: color-mix(in srgb, var(--wd-accent) 88%, black);
   --button-filled-brand-background-active: color-mix(in srgb, var(--wd-accent) 80%, black);

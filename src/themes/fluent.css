@@ -36,5 +36,5 @@ html[data-wd-theme="fluent"] [class*="modeSelected_"]::before {
 html[data-wd-theme="fluent"] [class*="lookFilled_"][class*="colorBrand_"] {
   background: var(--wd-accent); color: var(--wd-on-accent); border-radius: var(--wd-radius-sm);
 }
-html[data-wd-theme="fluent"] [class*="lookFilled_"][class*="colorBrand_"]:hover { background: #8adaff; }
-html[data-wd-theme="fluent"] [class*="lookFilled_"][class*="colorBrand_"]:active { background: #4cb6e2; }
+html[data-wd-theme="fluent"] [class*="lookFilled_"][class*="colorBrand_"]:hover { background: color-mix(in srgb, var(--wd-accent) 85%, white); }
+html[data-wd-theme="fluent"] [class*="lookFilled_"][class*="colorBrand_"]:active { background: color-mix(in srgb, var(--wd-accent) 85%, black); }
