@@ -51,6 +51,7 @@ public final class WouldVpnService extends VpnService {
     private File protectSocketFile;
     private volatile boolean started = false;
     private volatile boolean stopRequested = false;
+    private volatile long tunnelGeneration = 0L;
 
     public static void ensureStarted(Context ctx) {
         Intent i = new Intent(ctx, WouldVpnService.class);
@@ -111,6 +112,7 @@ public final class WouldVpnService extends VpnService {
     }
 
     private synchronized void restartTunnel() {
+        tunnelGeneration++;
         stopRequested = true;
         started = false;
         isRunning = false;
@@ -177,16 +179,21 @@ public final class WouldVpnService extends VpnService {
             return;
         }
 
-        startThread = new Thread(this::startTunnelWorker, "WouldVpnStart");
+        final long gen = ++tunnelGeneration;
+        startThread = new Thread(() -> startTunnelWorker(gen), "WouldVpnStart");
         startThread.setDaemon(true);
         startThread.start();
     }
 
-    private void startTunnelWorker() {
+    private boolean isStaleGeneration(long gen) {
+        return stopRequested || gen != tunnelGeneration;
+    }
+
+    private void startTunnelWorker(long gen) {
         try {
             String protectPath = startProtectServer();
             Log.i(TAG, "protect socket ready: " + protectPath + " (len=" + protectPath.length() + ")");
-            if (stopRequested) return;
+            if (isStaleGeneration(gen)) return;
 
             String[] strategyArgs = WouldNetworkController.INSTANCE.activeStrategyArgs();
             Log.i(TAG, "Starting ByeDPI strategy (" + WouldNetworkController.INSTANCE.getStrategyId() + "): " + android.text.TextUtils.join(" ", strategyArgs));
@@ -195,12 +202,12 @@ public final class WouldVpnService extends VpnService {
             try {
                 Thread.sleep(200);
             } catch (InterruptedException ignored) {
-                if (stopRequested) return;
+                if (isStaleGeneration(gen)) return;
             }
             if (!proxy.isRunning()) {
                 throw new IllegalStateException("ByeDPI proxy exited immediately");
             }
-            if (stopRequested) return;
+            if (isStaleGeneration(gen)) return;
 
             Builder builder = new Builder()
                 .setSession("Would Discord")
@@ -226,7 +233,7 @@ public final class WouldVpnService extends VpnService {
                 throw new IllegalStateException("VPN establish() returned null (нет разрешения VPN)");
             }
             synchronized (this) {
-                if (stopRequested) {
+                if (isStaleGeneration(gen)) {
                     try {
                         established.close();
                     } catch (Throwable ignored) {
@@ -250,9 +257,10 @@ public final class WouldVpnService extends VpnService {
                 fos.write(yaml.getBytes(StandardCharsets.UTF_8));
             }
 
+            if (isStaleGeneration(gen)) return;
             TProxyService.TProxyStartService(cfg.getAbsolutePath(), tunFd.getFd());
             synchronized (this) {
-                if (stopRequested) return;
+                if (isStaleGeneration(gen)) return;
                 started = true;
                 isRunning = true;
                 isStarting = false;
@@ -261,6 +269,7 @@ public final class WouldVpnService extends VpnService {
             }
             Log.i(TAG, "WouldVpnService tunnel started successfully");
         } catch (Throwable t) {
+            if (gen != tunnelGeneration) return;
             String msg = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
             lastError = msg;
             Log.e(TAG, "startTunnelWorker failed: " + msg, t);
@@ -429,6 +438,7 @@ public final class WouldVpnService extends VpnService {
     }
 
     private synchronized void stopTunnel() {
+        tunnelGeneration++;
         stopRequested = true;
         started = false;
         isRunning = false;

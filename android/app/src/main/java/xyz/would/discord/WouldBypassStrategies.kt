@@ -102,7 +102,9 @@ object WouldBypassStrategies {
     private const val MAX_CUSTOM_TOKENS = 32
 
     fun byId(id: String?): Strategy =
-        ALL.firstOrNull { it.id == id } ?: ALL.first()
+        ALL.firstOrNull { it.id == id }
+            ?: ALL.firstOrNull { it.id == DEFAULT_STRATEGY_ID }
+            ?: ALL.first()
 
     /**
      * Parses user-supplied ByeDPI CLI arguments safely:
@@ -127,9 +129,13 @@ object WouldBypassStrategies {
             }
             val eqIdx = token.indexOf('=')
             val flagName = if (eqIdx > 0) token.substring(0, eqIdx) else token
-            if (flagName in FORBIDDEN_FLAGS) {
+            val isShortAttached = token.length > 2 && (
+                token.startsWith("-i") || token.startsWith("-p") ||
+                    token.startsWith("-D") || token.startsWith("-h") || token.startsWith("-V")
+                )
+            if (flagName in FORBIDDEN_FLAGS || isShortAttached) {
                 // Skip standalone value for flags that take a separate argument
-                if (eqIdx < 0 && flagName !in setOf("--daemon", "-D", "--help", "-h", "--version", "-V", "--transparent")) {
+                if (eqIdx < 0 && !isShortAttached && flagName !in setOf("--daemon", "-D", "--help", "-h", "--version", "-V", "--transparent")) {
                     skipNext = true
                 }
                 continue
@@ -143,7 +149,7 @@ object WouldBypassStrategies {
         val strategy = byId(strategyId)
         if (strategy.id == "custom") {
             val custom = tokenizeCustomArgs(customRaw)
-            return if (custom.isNotEmpty()) custom else ALL.first().args
+            return if (custom.isNotEmpty()) custom else byId(DEFAULT_STRATEGY_ID).args
         }
         return strategy.args
     }

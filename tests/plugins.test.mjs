@@ -343,7 +343,31 @@ async function testMessageLogger() {
     assert.equal(ml2.getEdits().filter((r) => r.messageId === "200000000000000050").length, 1);
 
     ml2.stop();
-    console.log("[PASS] messageLogger (multi-runtime, decoy skip, IPC without localStorage, reinject asc/desc)");
+
+    // clearAll() called before async disk load finishes must NOT resurrect deleted entries
+    let resolveDelayed = null;
+    const raceSandbox = {
+        ...sandbox,
+        window: null,
+        WouldDiscord: {
+            getMessageLog: () => new Promise((r) => { resolveDelayed = r; }),
+            saveMessageLog: async () => ({ ok: true })
+        }
+    };
+    raceSandbox.window = raceSandbox;
+    vm.runInNewContext(src, raceSandbox);
+    raceSandbox.__wdMessageLogger.clearAll();
+    resolveDelayed({
+        enabled: true,
+        deletedMarker: "✕",
+        deletedIds: ["200000000000000001"],
+        deleted: [{ channelId: "100000000000000001", messageId: "200000000000000001", authorName: "A", content: "ghost", deletedAtMs: Date.now() }],
+        edits: []
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(raceSandbox.__wdMessageLogger.getDeleted().length, 0, "clearAll() during boot must win over delayed disk load");
+    raceSandbox.__wdMessageLogger.stop();
+    console.log("[PASS] messageLogger (multi-runtime, decoy skip, IPC without localStorage, reinject asc/desc, clearAll race)");
 }
 
 async function testProfileStyle() {

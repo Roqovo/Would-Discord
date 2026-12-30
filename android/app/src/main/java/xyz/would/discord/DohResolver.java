@@ -27,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 public final class DohResolver {
@@ -66,6 +67,7 @@ public final class DohResolver {
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<String>> inFlight = new ConcurrentHashMap<>();
     private final ExecutorService dohPool = Executors.newCachedThreadPool();
+    private final AtomicLong cacheEpoch = new AtomicLong(0L);
 
     public DohResolver(Context context) {
         Context appCtx = context.getApplicationContext();
@@ -145,6 +147,7 @@ public final class DohResolver {
     }
 
     public void clearCache() {
+        cacheEpoch.incrementAndGet();
         cache.clear();
         inFlight.clear();
         prefs.edit().clear().apply();
@@ -200,11 +203,14 @@ public final class DohResolver {
     }
 
     private String resolveUncached(String clean, long now) throws Exception {
+        final long reqEpoch = cacheEpoch.get();
         // For non-Discord domains, fast system DNS saves DoH roundtrips unless poisoned
         if (!isDiscordHost(clean)) {
             String sysIp = trySystemIpv4(clean);
             if (sysIp != null) {
-                cache.put(clean, new CacheEntry(sysIp, now + 300_000L));
+                if (reqEpoch == cacheEpoch.get()) {
+                    putBoundedCache(clean, new CacheEntry(sysIp, now + 300_000L));
+                }
                 return sysIp;
             }
         }
@@ -227,7 +233,9 @@ public final class DohResolver {
                 CacheEntry ans = f.get();
                 if (ans != null) {
                     for (Future<?> other : futures) other.cancel(true);
-                    persistEntry(clean, ans);
+                    if (reqEpoch == cacheEpoch.get()) {
+                        persistEntry(clean, ans);
+                    }
                     return ans.ip;
                 }
             } catch (Exception ignored) {
@@ -237,7 +245,9 @@ public final class DohResolver {
 
         String fallbackIp = trySystemIpv4(clean);
         if (fallbackIp != null) {
-            putBoundedCache(clean, new CacheEntry(fallbackIp, now + 60_000L));
+            if (reqEpoch == cacheEpoch.get()) {
+                putBoundedCache(clean, new CacheEntry(fallbackIp, now + 60_000L));
+            }
             return fallbackIp;
         }
         String lastResort = InetAddress.getByName(clean).getHostAddress();

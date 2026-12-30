@@ -159,6 +159,7 @@ async function runTests() {
         const stateRes = await fetch(`${app.appUrl}/api/state`);
         assert.equal(stateRes.status, 200);
         const stateJson = await stateRes.json();
+        assert.ok(typeof stateJson.version === "string" && /^\d+\.\d+\.\d+/.test(stateJson.version), "API state must expose semver version");
         assert.ok(Array.isArray(stateJson.strategies) && stateJson.strategies.length >= 3);
 
         const probeRes = await fetch(`${app.appUrl}/api/probe`, { method: "POST" });
@@ -294,7 +295,33 @@ async function runTests() {
         await resolveHost("discord.com");
         assert.ok(clearDohCache() >= 1, "clearDohCache must evict cached entries");
         assert.equal(clearDohCache(), 0, "second clearDohCache must report 0");
-        console.log("[PASS] IP guard, DoH provider switch, cache reset, burst stress & CONNECT proxy SSRF/port validations passed");
+
+        // Early client reset mid-CONNECT must not crash proxy
+        await new Promise((resolve) => {
+            const abortSock = net.createConnection({ host: "127.0.0.1", port: secProxy.port }, () => {
+                abortSock.write("CONNECT discord.com:443 HTTP/1.1\r\nHost: discord.com:443\r\n\r\n");
+                abortSock.resetAndDestroy();
+                setTimeout(resolve, 60);
+            });
+            abortSock.on("error", () => resolve());
+        });
+        assert.match(await sendRawConnect(secProxy.port, "127.0.0.1:443"), /^HTTP\/1\.1 403 Forbidden/);
+
+        // Poisoned private IP answer from DoH must be ignored
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = async () => ({
+            ok: true,
+            text: async () => JSON.stringify({ Answer: [{ type: 1, data: "127.0.0.1", TTL: 60 }, { type: 1, data: "162.159.136.232", TTL: 60 }] })
+        });
+        try {
+            clearDohCache();
+            const safeAns = await resolveHost("discord.example.test");
+            assert.equal(safeAns.ip, "162.159.136.232", "DoH resolver must skip poisoned loopback answer");
+            clearDohCache();
+        } finally {
+            globalThis.fetch = origFetch;
+        }
+        console.log("[PASS] IP guard, DoH provider switch, cache reset, poison skip, early reset & burst stress passed");
     } finally {
         await secProxy.close();
     }
