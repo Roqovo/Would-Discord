@@ -19,7 +19,11 @@ public final class VpnPermissionActivity extends Activity {
             finish();
             return;
         }
-        startActivityForResult(prep, REQ_VPN);
+        try {
+            startActivityForResult(prep, REQ_VPN);
+        } catch (Throwable ignored) {
+            finish();
+        }
     }
 
     @Override

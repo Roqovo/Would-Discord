@@ -81,7 +81,11 @@ public final class ByeDpiProxy {
                 jniStartProxy(sockFd);
             } catch (Throwable ignored) {
             } finally {
-                fd = -1;
+                synchronized (ByeDpiProxy.this) {
+                    if (this.fd == sockFd) {
+                        this.fd = -1;
+                    }
+                }
             }
         }, "WouldByeDpi");
         worker.setDaemon(true);
