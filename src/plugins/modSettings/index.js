@@ -412,7 +412,7 @@
           '<h3>Логи сообщений (Anti-Delete + Anti-Edit)</h3>' +
           '<div class="wd-ms-row"><span>Сохранять удалённые и изменённые сообщения</span><input id="wdMsgLogEn" type="checkbox"' + (mlEnabled ? ' checked' : '') + '></div>' +
           '<div class="wd-ms-row"><span>Знак удалённого сообщения в чате</span><select id="wdMsgLogMarker">' + mlMarkerOpts + '</select></div>' +
-          '<div class="wd-ms-row" style="flex-direction:column;align-items:stretch;gap:4px"><span style="font-size:12px;color:var(--text-muted,#b8a9ac)">Игнорировать каналы (ID через запятую)</span><input id="wdMsgLogIgnore" type="text" placeholder="123456789012345678, ..." value="' + escHtml(mlIgnored) + '"></div>' +
+          '<div class="wd-ms-row" style="flex-direction:column;align-items:stretch;gap:4px"><span style="font-size:12px;color:var(--text-muted,#b8a9ac)">Игнорировать каналы (ID через запятую)</span><input id="wdMsgLogIgnore" type="text" placeholder="123456789012345678, ..." value="' + escHtml(mlIgnored) + '"><span id="wdMsgLogIgnoreHint" style="font-size:11px;color:var(--text-muted,#b8a9ac)"></span></div>' +
           '<div class="wd-ms-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;margin-top:8px">' +
             '<span id="wdMsgLogStatus" style="font-size:11px;color:' + (mlHooked ? '#8dd1b0' : '#f4c974') + '">' + (mlHooked ? 'Перехват активен' + escHtml(mlModeLabel) + ' · удалённые остаются в чате' : 'Ожидание подключения к Discord...') + '</span>' +
             '<div style="display:flex;gap:6px">' +
@@ -495,6 +495,7 @@
         '<div class="wd-ms-row">' +
           '<input id="wdPlugName" type="text" placeholder="Название плагина" style="flex:1">' +
           '<label class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" style="cursor:pointer">Загрузить .js<input id="wdPlugFile" type="file" accept=".js,.txt" style="display:none"></label>' +
+          '<button id="wdPlugCancelBtn" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" style="display:none">Отмена</button>' +
           '<button id="wdPlugAddBtn" type="button" class="wd-ms-btn wd-ms-btn-pri wd-ms-btn-sm">Добавить</button>' +
         '</div>' +
         '<textarea id="wdPlugCode" class="wd-plugin-area" placeholder="// Вставь JS-код плагина или загрузи файл .js выше"></textarea>' +
@@ -739,9 +740,17 @@
             var p = getPS();
             if (!p) return;
             var safePatch = {};
-            ['enabled', 'showRegDate', 'theme', 'accentColor', 'users', 'everyone'].forEach(function (k) {
-              if (Object.prototype.hasOwnProperty.call(parsed, k)) safePatch[k] = parsed[k];
-            });
+            if (typeof parsed.enabled === 'boolean') safePatch.enabled = parsed.enabled;
+            if (typeof parsed.showRegDate === 'boolean') safePatch.showRegDate = parsed.showRegDate;
+            if (typeof parsed.theme === 'string' && ['material3', 'liquidGlass', 'fluent', 'viceCity', 'off'].indexOf(parsed.theme) !== -1) {
+              safePatch.theme = parsed.theme;
+            }
+            if (typeof parsed.accentColor === 'string' && (parsed.accentColor === '' || /^#[0-9a-f]{6}$/i.test(parsed.accentColor))) {
+              safePatch.accentColor = parsed.accentColor;
+            }
+            if (parsed.users && typeof parsed.users === 'object' && !Array.isArray(parsed.users)) safePatch.users = parsed.users;
+            if (parsed.everyone && typeof parsed.everyone === 'object' && !Array.isArray(parsed.everyone)) safePatch.everyone = parsed.everyone;
+            if (!Object.keys(safePatch).length) throw new Error('Нет подходящих полей');
             p.setConfig(safePatch);
             if (typeof safePatch.theme === 'string') p.setTheme(safePatch.theme);
             refreshView();
@@ -773,8 +782,17 @@
     var msgLogIgnore = box.querySelector('#wdMsgLogIgnore');
     if (msgLogIgnore && ml && typeof ml.setIgnoredChannels === 'function') {
       msgLogIgnore.addEventListener('change', function () {
+        var rawTokens = String(msgLogIgnore.value || '').split(/[\s,;]+/).filter(Boolean);
         var next = ml.setIgnoredChannels(msgLogIgnore.value);
         msgLogIgnore.value = next.join(', ');
+        var hint = box.querySelector('#wdMsgLogIgnoreHint');
+        if (hint) {
+          var dropped = rawTokens.length > next.length;
+          hint.style.color = dropped ? '#f4c974' : '#8dd1b0';
+          hint.textContent = dropped
+            ? ('Сохранено ID: ' + next.length + ' (некорректные значения пропущены)')
+            : (next.length ? ('Игнорируется каналов: ' + next.length) : 'Игнор-список очищен');
+        }
       });
     }
     var msgLogClear = box.querySelector('#wdMsgLogClear');
@@ -976,8 +994,19 @@
     }
     var editingPluginId = null;
     var plugAddBtn = box.querySelector('#wdPlugAddBtn');
+    var plugCancelBtn = box.querySelector('#wdPlugCancelBtn');
     var plugNameEl = box.querySelector('#wdPlugName');
     var plugCodeEl = box.querySelector('#wdPlugCode');
+    var resetPlugEditor = function () {
+      editingPluginId = null;
+      if (plugNameEl) plugNameEl.value = '';
+      if (plugCodeEl) plugCodeEl.value = '';
+      if (plugAddBtn) plugAddBtn.textContent = 'Добавить';
+      if (plugCancelBtn) plugCancelBtn.style.display = 'none';
+      var errEl = box.querySelector('#wdPlugErr');
+      if (errEl) { errEl.style.color = '#ff8a95'; errEl.textContent = ''; }
+    };
+    if (plugCancelBtn) plugCancelBtn.addEventListener('click', resetPlugEditor);
     if (plugAddBtn && pm) {
       plugAddBtn.addEventListener('click', function () {
         var errEl = box.querySelector('#wdPlugErr');
@@ -1009,10 +1038,11 @@
         plugNameEl.value = found.name || '';
         plugCodeEl.value = found.code || '';
         plugAddBtn.textContent = 'Сохранить';
+        if (plugCancelBtn) plugCancelBtn.style.display = '';
         var errEl = box.querySelector('#wdPlugErr');
         if (errEl) {
           errEl.style.color = '#8dd1b0';
-          errEl.textContent = 'Редактирование «' + found.name + '» — нажми «Сохранить».';
+          errEl.textContent = 'Редактирование «' + found.name + '» — нажми «Сохранить» или «Отмена».';
         }
         plugCodeEl.focus();
       });

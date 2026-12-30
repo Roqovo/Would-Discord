@@ -18,6 +18,10 @@ import { runAutoStrategyProbe, startDiscordSession } from "./launcher.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_PATH = path.join(__dirname, "ui.html");
+let APP_VERSION = "0.7.12";
+try {
+    APP_VERSION = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "..", "package.json"), "utf8")).version || APP_VERSION;
+} catch {}
 
 const logClients = new Set();
 let activeSession = null;
@@ -241,6 +245,7 @@ export async function startAppServer(options = {}) {
             if (req.method === "GET" && url.pathname === "/api/state") {
                 const settings = loadUserSettings();
                 sendJson(res, 200, {
+                    version: APP_VERSION,
                     settings,
                     discord: findDiscordInstall(settings.discordChannel),
                     zapretReady: Boolean(findZapretBinDir()),

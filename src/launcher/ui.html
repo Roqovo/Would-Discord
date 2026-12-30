@@ -99,7 +99,7 @@
     <div class="brand">
       <div class="logo">W</div>
       <div>
-        <h1>Would Discord</h1>
+        <h1 id="brandTitle">Would Discord</h1>
         <div class="sub">Запуск Discord в РФ без VPN · Темы и кастомизация профилей</div>
       </div>
     </div>
@@ -180,6 +180,9 @@
 
   async function refreshState() {
     const state = await api("/api/state");
+    if (state.version) {
+      document.getElementById("brandTitle").textContent = `Would Discord v${state.version}`;
+    }
     document.getElementById("modeSelect").value = state.settings.mode;
     document.getElementById("dohSelect").value = state.settings.dohProvider;
 

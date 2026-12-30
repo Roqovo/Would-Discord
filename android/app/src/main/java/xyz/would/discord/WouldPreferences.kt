@@ -377,7 +377,7 @@ object WouldPreferences {
                 style.nickColor1 and 0xFFFFFF,
                 style.nickColor2 and 0xFFFFFF,
             )
-            supporter -> listOf(0x38D9FF, 0xFF4FB8) // особый градиент поддержавшего 💎
+            supporter -> listOf(0xFF2E55, 0xFFD54A) // особый градиент поддержавшего 💎 (единый стиль с ПК)
             else -> original?.colors ?: emptyList()
         }
         val effectId = when {

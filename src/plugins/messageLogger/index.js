@@ -371,13 +371,19 @@
         || row;
       var existingBadge = row.querySelector('.wd-ml-del-badge');
       var markerText = state.deletedMarker || DEFAULT_MARKER;
+      var delRec = state.deleted.find(function (r) { return r && r.messageId === messageId; });
+      var delTip = 'Сообщение было удалено';
+      if (delRec && delRec.deletedAtMs) {
+        try { delTip = 'Удалено в ' + new Date(delRec.deletedAtMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); } catch (e) {}
+      }
       if (existingBadge) {
         if (existingBadge.textContent !== markerText) existingBadge.textContent = markerText;
+        if (existingBadge.title !== delTip) existingBadge.title = delTip;
       } else if (contentNode) {
         var tag = document.createElement('span');
         tag.className = 'wd-ml-del-badge';
         tag.textContent = markerText;
-        tag.title = 'Сообщение было удалено';
+        tag.title = delTip;
         contentNode.appendChild(tag);
       }
       return;
@@ -387,16 +393,22 @@
       row.setAttribute('data-wd-edited', '1');
       var oldNote = row.querySelector('.wd-ml-edit-note');
       var noteText = 'Было: ' + ed.oldContent;
+      var edTip = 'Отредактировано';
+      if (ed.editedAtMs) {
+        try { edTip = 'Изменено в ' + new Date(ed.editedAtMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); } catch (e) {}
+      }
       if (!oldNote) {
         var contentHost = document.getElementById('message-content-' + messageId) || row.querySelector('[class*="messageContent_"]');
         if (contentHost && contentHost.parentElement) {
           oldNote = document.createElement('div');
           oldNote.className = 'wd-ml-edit-note';
           oldNote.textContent = noteText;
+          oldNote.title = edTip;
           contentHost.insertAdjacentElement('afterend', oldNote);
         }
-      } else if (oldNote.textContent !== noteText) {
-        oldNote.textContent = noteText;
+      } else {
+        if (oldNote.textContent !== noteText) oldNote.textContent = noteText;
+        if (oldNote.title !== edTip) oldNote.title = edTip;
       }
     }
   }
