@@ -289,7 +289,7 @@ class WidgetChatListAdapterItemMessage(
             isWouldEdited -> "$formattedTime · изменено (в журнале)"
             else -> formattedTime
         }
-        if (isWouldDeleted) {
+        if (isWouldDeleted || isWouldEdited) {
             itemTimestamp?.visibility = View.VISIBLE
         }
         itemTimestamp?.let { configureSilentIcon(it, message.hasFlag(MessageFlags.SUPPRESS_NOTIFICATIONS)) }

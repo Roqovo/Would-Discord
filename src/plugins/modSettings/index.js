@@ -53,6 +53,16 @@
   var observer = null;
   var colorTimer = null;
   var mlUnsub = null;
+  var scrollSpyTarget = null;
+  var scrollSpyHandler = null;
+
+  function clearScrollSpy() {
+    if (scrollSpyTarget && scrollSpyHandler) {
+      try { scrollSpyTarget.removeEventListener('scroll', scrollSpyHandler); } catch (e) {}
+    }
+    scrollSpyTarget = null;
+    scrollSpyHandler = null;
+  }
 
   function clearMlUnsub() {
     if (typeof mlUnsub === 'function') {
@@ -136,6 +146,7 @@
   function currentTheme() { return document.documentElement.dataset.wdTheme || 'off'; }
 
   function closeModal() {
+    clearScrollSpy();
     clearMlUnsub();
     if (colorTimer) { clearTimeout(colorTimer); colorTimer = null; }
     if (modalEl) {
@@ -145,6 +156,7 @@
   }
 
   function closeInlineSettings() {
+    clearScrollSpy();
     clearMlUnsub();
     if (colorTimer) { clearTimeout(colorTimer); colorTimer = null; }
     if (inlineWrap) {
@@ -590,6 +602,34 @@
         }
       });
     });
+
+    clearScrollSpy();
+    var scroller = isInline ? (inlinePanel || box) : box;
+    if (scroller && typeof scroller.addEventListener === 'function') {
+      var spyRaf = false;
+      scrollSpyTarget = scroller;
+      scrollSpyHandler = function () {
+        if (spyRaf) return;
+        spyRaf = true;
+        requestAnimationFrame(function () {
+          spyRaf = false;
+          var secs = box.querySelectorAll('[data-wd-sec]');
+          if (!secs.length) return;
+          var rootTop = scroller.getBoundingClientRect().top + 96;
+          var activeKey = 'all';
+          if (scroller.scrollTop > 40) {
+            for (var si = 0; si < secs.length; si++) {
+              var rect = secs[si].getBoundingClientRect();
+              if (rect.top <= rootTop + 20) activeKey = secs[si].getAttribute('data-wd-sec') || activeKey;
+            }
+          }
+          box.querySelectorAll('[data-wd-tab]').forEach(function (t) {
+            t.classList.toggle('wd-active', t.getAttribute('data-wd-tab') === activeKey);
+          });
+        });
+      };
+      scroller.addEventListener('scroll', scrollSpyHandler, { passive: true });
+    }
 
     box.querySelector('.wd-ms-close').addEventListener('click', doneAction);
     var doneBtn = box.querySelector('#wdDoneBtn');
@@ -1636,6 +1676,10 @@
       e.preventDefault();
       e.stopPropagation();
       closeModal();
+    } else if (e.key === 'Escape' && inlineWrap) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeInlineSettings();
     }
   }
 
