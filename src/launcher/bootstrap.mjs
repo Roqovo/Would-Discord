@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+    getCleanLinuxEnv,
     getLinuxNfqwsArch,
     ZAPRET2_TARBALL_URL,
     ZAPRET2_VERSION
@@ -349,8 +350,10 @@ async function runWithConcurrency(items, limit, worker) {
 
 function extractTarEntryBuffer(tarballPath, entryPath, maxBytes = 10 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
-        const proc = spawn("tar", ["-xzf", tarballPath, "-O", entryPath], {
-            stdio: ["ignore", "pipe", "pipe"]
+        const proc = spawn("tar", ["-xzf", path.basename(tarballPath), "-O", entryPath], {
+            cwd: path.dirname(tarballPath),
+            stdio: ["ignore", "pipe", "pipe"],
+            env: process.platform === "linux" ? getCleanLinuxEnv() : process.env
         });
         const chunks = [];
         let total = 0;
@@ -386,7 +389,10 @@ function extractTarEntryBuffer(tarballPath, entryPath, maxBytes = 10 * 1024 * 10
 function runCommandSimple(cmd, args, timeoutMs = 60_000) {
     return new Promise((resolve, reject) => {
         let settled = false;
-        const proc = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"] });
+        const proc = spawn(cmd, args, {
+            stdio: ["ignore", "ignore", "pipe"],
+            env: process.platform === "linux" ? getCleanLinuxEnv() : process.env
+        });
         const timer = setTimeout(() => {
             if (settled) return;
             settled = true;

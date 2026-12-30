@@ -8,6 +8,7 @@ import {
     buildIptablesSpec,
     buildLinuxGuardScript,
     buildNftablesRuleset,
+    getCleanLinuxEnv,
     getLinuxNfqwsArch,
     portsToIptablesMultiport,
     portsToNftSet,
@@ -232,7 +233,9 @@ async function runTests() {
     });
     assert.equal(guard.startsWith("#!/bin/sh\n"), true);
     assert.equal(guard.includes("\r"), false, "Linux guard script must use LF line endings only");
-    assert.match(guard, /trap cleanup EXIT INT TERM HUP/);
+    assert.match(guard, /trap '' HUP/);
+    assert.match(guard, /trap cleanup EXIT INT TERM/);
+    assert.match(guard, /modprobe nfnetlink_queue/);
     assert.match(guard, /GUARD_PID_FILE=/);
     assert.match(guard, /IPT_RAW_CHAIN=/);
     assert.match(guard, /-j NOTRACK/);
@@ -240,6 +243,17 @@ async function runTests() {
     assert.match(guard, /nft -f - <<'WD_NFT_EOF'/);
     assert.match(guard, /apply_ipt_family iptables 0/);
     assert.ok(guard.includes(`SRC_BIN_DIR=${shQuote(trickyPath)}`));
+    const cleanEnv = getCleanLinuxEnv({
+        PATH: "/usr/bin:/bin",
+        APPIMAGE: "/home/user/Would.AppImage",
+        LD_LIBRARY_PATH: "/tmp/.mount_Would/usr/lib",
+        LD_PRELOAD: "/tmp/.mount_Would/lib.so",
+        PYTHONHOME: "/tmp/.mount_Would"
+    });
+    assert.ok(cleanEnv.PATH.includes("/usr/sbin"), "Linux env PATH must include /usr/sbin for Debian nft/iptables");
+    assert.equal(cleanEnv.LD_LIBRARY_PATH, undefined, "AppImage LD_LIBRARY_PATH must be stripped for system binaries");
+    assert.equal(cleanEnv.LD_PRELOAD, undefined, "AppImage LD_PRELOAD must be stripped for system binaries");
+    assert.equal(cleanEnv.PYTHONHOME, undefined, "AppImage PYTHONHOME must be stripped for system binaries");
     console.log("[PASS] Linux nfqws2 args, nftables/iptables rules, SHA-256 map & guard script safety passed");
 
     // 5. Desktop App HTTP server + API endpoints

@@ -1244,7 +1244,8 @@ if (!hasSingleInstanceLock) {
         });
     });
 
-    app.on("window-all-closed", async () => {
+    const gracefulShutdown = async () => {
+        if (appClosing) return;
         appClosing = true;
         if (retryLoadTimer) {
             clearTimeout(retryLoadTimer);
@@ -1261,5 +1262,11 @@ if (!hasSingleInstanceLock) {
         if (process.platform !== "darwin") {
             app.quit();
         }
-    });
+    };
+
+    app.on("window-all-closed", gracefulShutdown);
+    if (process.platform === "linux") {
+        process.once("SIGINT", () => { gracefulShutdown().finally(() => process.exit(0)); });
+        process.once("SIGTERM", () => { gracefulShutdown().finally(() => process.exit(0)); });
+    }
 }

@@ -42,6 +42,23 @@ export function getLinuxNfqwsArch(nodeArch = process.arch) {
     return LINUX_NFQWS2_ARCH_MAP[nodeArch] || null;
 }
 
+const LINUX_FULL_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/**
+ * Returns a clean environment for spawning system binaries on Linux
+ * (strips AppImage LD_LIBRARY_PATH/LD_PRELOAD and adds /sbin + /usr/sbin).
+ */
+export function getCleanLinuxEnv(baseEnv = process.env) {
+    const env = { ...baseEnv };
+    env.PATH = baseEnv.PATH ? `${LINUX_FULL_PATH}:${baseEnv.PATH}` : LINUX_FULL_PATH;
+    if (baseEnv.APPIMAGE) {
+        delete env.LD_LIBRARY_PATH;
+        delete env.LD_PRELOAD;
+        delete env.PYTHONHOME;
+    }
+    return env;
+}
+
 /**
  * Safely quotes a string for POSIX /bin/sh using single quotes.
  * @param {string} value
@@ -350,7 +367,8 @@ cleanup() {
     fi
 }
 
-trap cleanup EXIT INT TERM HUP
+trap '' HUP
+trap cleanup EXIT INT TERM
 
 if [ -n "$GUARD_PID_FILE" ]; then
     printf '%s\\n' "$$" > "$GUARD_PID_FILE" 2>/dev/null || true
@@ -365,6 +383,14 @@ chmod 0644 "$OUT_LOG" "$ERR_LOG" 2>/dev/null || true
 # Stop any stale instance before installing rules
 pkill -x nfqws2 2>/dev/null || true
 sleep 0.25 2>/dev/null || sleep 1
+
+# Best-effort load of netfilter/NFQUEUE kernel modules (safe no-op if built-in)
+if command -v modprobe >/dev/null 2>&1; then
+    modprobe nfnetlink_queue 2>/dev/null || true
+    modprobe nft_queue 2>/dev/null || true
+    modprobe nf_conntrack 2>/dev/null || true
+    modprobe xt_NFQUEUE 2>/dev/null || true
+fi
 
 # Stage into root-owned ASCII runtime directory (prevents TOCTOU & non-ASCII path issues)
 BASE_RUN="/run"
@@ -436,9 +462,21 @@ exit 0
 }
 
 function commandExists(cmd) {
+    const standardDirs = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+    if (process.platform === "linux") {
+        for (const dir of standardDirs) {
+            try {
+                fs.accessSync(path.join(dir, cmd), fs.constants.X_OK);
+                return Promise.resolve(true);
+            } catch {
+                // keep checking
+            }
+        }
+    }
     return new Promise((resolve) => {
         const proc = spawn("sh", ["-c", `command -v ${shQuote(cmd)} >/dev/null 2>&1`], {
-            stdio: "ignore"
+            stdio: "ignore",
+            env: getCleanLinuxEnv()
         });
         proc.on("error", () => resolve(false));
         proc.on("exit", (code) => resolve(code === 0));
@@ -480,7 +518,7 @@ function isProcessCommAliveViaProc(targetName) {
 export function isNfqwsAlive() {
     return new Promise((resolve) => {
         if (process.platform !== "linux") return resolve(false);
-        const proc = spawn("pgrep", ["-x", "nfqws2"], { stdio: "ignore" });
+        const proc = spawn("pgrep", ["-x", "nfqws2"], { stdio: "ignore", env: getCleanLinuxEnv() });
         proc.on("exit", (code) => resolve(code === 0));
         proc.on("error", () => resolve(isProcessCommAliveViaProc("nfqws2")));
     });
@@ -593,7 +631,10 @@ export async function startLinuxNfqwsWatcher({
             settled = true;
             fn(val);
         };
-        const proc = spawn(launchCmd.cmd, launchCmd.args, { stdio: ["ignore", "pipe", "pipe"] });
+        const proc = spawn(launchCmd.cmd, launchCmd.args, {
+            stdio: ["ignore", "pipe", "pipe"],
+            env: getCleanLinuxEnv()
+        });
         let stderr = "";
         proc.stderr.on("data", (d) => (stderr += d.toString()));
         proc.once("error", (err) => done(reject, err));
@@ -602,7 +643,9 @@ export async function startLinuxNfqwsWatcher({
             else {
                 const rawErr = stderr.trim();
                 const hint = elevator === "pkexec"
-                    ? "Отменён запрос прав pkexec или не запущен polkit-агент (на Hyprland/Sway/i3 запустите polkit-kde-agent/lxpolkit)"
+                    ? (code === 126
+                        ? "Запрос прав pkexec отменён пользователем"
+                        : "Не удалось получить права через pkexec — проверь, что запущен polkit-агент (на Hyprland/Sway/i3: polkit-gnome / polkit-kde-agent / lxpolkit)")
                     : elevator === "sudo"
                         ? "Требуется pkexec или passwordless sudo для запуска nfqws2"
                         : `Код завершения: ${code}`;
@@ -611,7 +654,7 @@ export async function startLinuxNfqwsWatcher({
         });
     });
 
-    const alive = await waitForNfqwsAlive(5000, deadFile, errLog, outLog);
+    const alive = await waitForNfqwsAlive(8000, deadFile, errLog, outLog);
     if (!alive) {
         const logs = readLogs(errLog, outLog);
         throw new Error(`nfqws2 не запустился${logs ? ": " + logs : " (проверь права pkexec/nftables и модуль ядра nfnetlink_queue)"}`);
