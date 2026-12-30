@@ -65,8 +65,8 @@ fun WouldSettingsEntryBanner(
                     1.dp,
                     Brush.horizontalGradient(
                         listOf(
-                            WouldColors.SupporterCyan.copy(alpha = 0.55f),
-                            WouldColors.SupporterPink.copy(alpha = 0.55f),
+                            Color(0xFFFF2E55).copy(alpha = 0.55f),
+                            Color(0xFFFFD54A).copy(alpha = 0.55f),
                         ),
                     ),
                 ),
@@ -79,7 +79,7 @@ fun WouldSettingsEntryBanner(
                                 .clip(CircleShape)
                                 .background(
                                     Brush.linearGradient(
-                                        listOf(WouldColors.SupporterCyan, WouldColors.SupporterPink),
+                                        listOf(Color(0xFFFF2E55), Color(0xFFFFD54A)),
                                     ),
                                 ),
                             contentAlignment = Alignment.Center,
