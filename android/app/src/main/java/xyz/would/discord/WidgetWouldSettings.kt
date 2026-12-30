@@ -849,10 +849,17 @@ private fun PluginsSection(
     onOpenNativePlugins: () -> Unit,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
     val antiDeleteEnabled by WouldDeletedMessages.enabled.collectAsState()
     val deletedMarker by WouldDeletedMessages.marker.collectAsState()
     val deletedLogs by WouldDeletedMessages.logs.collectAsState()
     val editedLogs by WouldDeletedMessages.edits.collectAsState()
+    val fmt = remember { java.text.SimpleDateFormat("HH:mm · dd.MM", java.util.Locale.getDefault()) }
+    fun copyText(label: String, text: String) {
+        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        Toast.makeText(ctx, "Скопировано", Toast.LENGTH_SHORT).show()
+    }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ExpressiveCard(
             title = "Сохранение удалённых и изменённых сообщений",
@@ -911,37 +918,52 @@ private fun PluginsSection(
             }
             if (deletedLogs.isNotEmpty()) {
                 HorizontalDivider(color = WouldColors.OutlineSubtle)
-                Text("Недавние удалённые", color = WouldColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                Text("Недавние удалённые (нажми, чтобы скопировать)", color = WouldColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 deletedLogs.take(10).forEach { rec ->
+                    val textVal = rec.content.ifBlank { "[без текста / вложение]" }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(WouldColors.SurfaceContainerHigh)
+                            .clickable { copyText("Удалённое сообщение", rec.content.ifBlank { textVal }) }
                             .padding(10.dp),
                     ) {
-                        Text(rec.authorName, color = Color(state.accentColor), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(rec.authorName, color = Color(state.accentColor), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(fmt.format(java.util.Date(rec.deletedAtMs)), color = WouldColors.TextMuted, fontSize = 10.sp)
+                        }
                         Text(
-                            rec.content.ifBlank { "[без текста / вложение]" },
+                            textVal,
                             color = WouldColors.TextMuted,
                             fontSize = 12.sp,
-                            maxLines = 2,
+                            maxLines = 3,
                         )
                     }
                 }
             }
             if (editedLogs.isNotEmpty()) {
                 HorizontalDivider(color = WouldColors.OutlineSubtle)
-                Text("Недавние изменения", color = WouldColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                Text("Недавние изменения (нажми, чтобы скопировать)", color = WouldColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 editedLogs.take(10).forEach { rec ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(WouldColors.SurfaceContainerHigh)
+                            .clickable { copyText("Старая версия", rec.oldContent) }
                             .padding(10.dp),
                     ) {
-                        Text(rec.authorName, color = WouldColors.SupporterCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(rec.authorName, color = WouldColors.SupporterCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(fmt.format(java.util.Date(rec.editedAtMs)), color = WouldColors.TextMuted, fontSize = 10.sp)
+                        }
                         Text("Было: ${rec.oldContent}", color = WouldColors.TextMuted, fontSize = 11.sp, maxLines = 2)
                         Text("Стало: ${rec.newContent}", color = WouldColors.TextPrimary, fontSize = 11.sp, maxLines = 2)
                     }

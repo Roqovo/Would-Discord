@@ -76,6 +76,8 @@ fun WouldBypassMenuCard(
     var socksActive by remember { mutableStateOf(WouldNetworkController.isSocksFallbackActive()) }
     var vpnError by remember { mutableStateOf(WouldNetworkController.lastVpnError()) }
     var probing by remember { mutableStateOf(false) }
+    var autoTuning by remember { mutableStateOf(false) }
+    var autoTuneStatus by remember { mutableStateOf<String?>(null) }
     var probeResults by remember { mutableStateOf<List<WouldNetworkController.ProbeResult>>(emptyList()) }
 
     LaunchedEffect(Unit) {
@@ -166,7 +168,7 @@ fun WouldBypassMenuCard(
                 // Live connectivity probe button (mirrors desktop prober.mjs)
                 Button(
                     onClick = {
-                        if (probing) return@Button
+                        if (probing || autoTuning) return@Button
                         probing = true
                         scope.launch {
                             probeResults = withContext(Dispatchers.IO) {
@@ -185,6 +187,81 @@ fun WouldBypassMenuCard(
                     Text(
                         text = if (probing) "Проверка Discord..." else "Проверить соединение (API / Gateway / CDN)",
                         fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                // Auto-tune best ByeDPI strategy button (one-tap for any Russian ISP)
+                FilledTonalButton(
+                    onClick = {
+                        if (probing || autoTuning) return@FilledTonalButton
+                        if (mode != WouldNetworkController.BypassMode.VPN && mode != WouldNetworkController.BypassMode.SOCKS) {
+                            mode = WouldNetworkController.BypassMode.VPN
+                            WouldNetworkController.setBypassMode(ctx, WouldNetworkController.BypassMode.VPN)
+                        }
+                        autoTuning = true
+                        autoTuneStatus = "Запуск автоподбора..."
+                        scope.launch {
+                            val candidates = listOf(
+                                "mobile_oob",
+                                "voice_udp_strong",
+                                "voice_no_udp_fake",
+                                "ttl_aggressive",
+                                "tlsrec_only",
+                                "fake_md5sig",
+                                "disorder_sni",
+                                "alt_disorder_fake",
+                                "auto_balanced",
+                            )
+                            var foundName: String? = null
+                            var bestPartial: Triple<String, Int, List<WouldNetworkController.ProbeResult>>? = null
+                            for ((idx, id) in candidates.withIndex()) {
+                                val st = WouldBypassStrategies.byId(id)
+                                autoTuneStatus = "Проверка ${idx + 1}/${candidates.size}: ${st.title}..."
+                                strategyId = st.id
+                                WouldNetworkController.setStrategy(ctx, st.id)
+                                delay(1600L)
+                                val res = withContext(Dispatchers.IO) {
+                                    WouldNetworkController.probeDiscord()
+                                }
+                                probeResults = res
+                                val okCount = res.count { it.ok }
+                                if (okCount == res.size && res.isNotEmpty()) {
+                                    val avgMs = res.map { it.latencyMs }.average().toLong()
+                                    foundName = "${st.title} (~${avgMs} мс)"
+                                    break
+                                }
+                                if (bestPartial == null || okCount > bestPartial.second) {
+                                    bestPartial = Triple(st.id, okCount, res)
+                                }
+                            }
+                            autoTuneStatus = if (foundName != null) {
+                                "Найден рабочий: $foundName"
+                            } else if (bestPartial != null && bestPartial.second > 0) {
+                                val st = WouldBypassStrategies.byId(bestPartial.first)
+                                strategyId = st.id
+                                WouldNetworkController.setStrategy(ctx, st.id)
+                                probeResults = bestPartial.third
+                                "Частично работает (${bestPartial.second}/3): ${st.title}"
+                            } else {
+                                "Ни одна стратегия не пробила все точки. Проверьте, выключен ли другой VPN."
+                            }
+                            autoTuning = false
+                        }
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (autoTuning) "Идёт автоподбор..." else "Автоподбор обхода (найти рабочий)",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                if (!autoTuneStatus.isNullOrBlank()) {
+                    Text(
+                        text = autoTuneStatus.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (autoTuneStatus.orEmpty().startsWith("Найден")) Color(0xFF57F287) else WouldColors.TextMuted,
                     )
                 }
 
