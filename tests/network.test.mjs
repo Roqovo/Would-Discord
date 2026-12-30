@@ -4,6 +4,15 @@ import net from "node:net";
 import { startAppServer } from "../src/launcher/app.mjs";
 import { clearDohCache, getDohProvider, isDiscordHost, resolveHost, setDohProvider } from "../src/network/doh-resolver.mjs";
 import { isPrivateOrReservedIp } from "../src/network/ip-guard.mjs";
+import {
+    buildIptablesSpec,
+    buildLinuxGuardScript,
+    buildNftablesRuleset,
+    getLinuxNfqwsArch,
+    portsToIptablesMultiport,
+    portsToNftSet,
+    shQuote
+} from "../src/network/linux-nfqws.mjs";
 import { probeDiscordConnectivity } from "../src/network/prober.mjs";
 import {
     findSniSplitOffset,
@@ -11,7 +20,7 @@ import {
     splitTlsClientHelloRecord,
     startTlsSplitProxy
 } from "../src/network/tls-split-proxy.mjs";
-import { ZAPRET_STRATEGIES } from "../src/network/zapret-strategies.mjs";
+import { buildNfqws2Args, extractStrategyPorts, ZAPRET_STRATEGIES } from "../src/network/zapret-strategies.mjs";
 
 function sendRawConnect(port, target) {
     return new Promise((resolve, reject) => {
@@ -150,6 +159,88 @@ async function runTests() {
         }
     }
     console.log("[PASS] Zapret strategies cover UDP 50000-65535 with safe ASCII args");
+
+    // 4c. Linux nfqws2 strategy translation, nftables/iptables rules, and guard script safety
+    assert.match(getLinuxNfqwsArch("x64")?.sha256 || "", /^[0-9a-f]{64}$/);
+    assert.match(getLinuxNfqwsArch("arm64")?.sha256 || "", /^[0-9a-f]{64}$/);
+    assert.equal(getLinuxNfqwsArch("unknown_arch"), null);
+
+    for (const s of ZAPRET_STRATEGIES) {
+        const spec = buildNfqws2Args(s.id, { qnum: 200, fwmark: "0x40000000" });
+        assert.equal(spec.args[0], "--qnum=200");
+        assert.equal(spec.args[1], "--fwmark=0x40000000");
+        assert.equal(spec.args.some((a) => a.startsWith("--wf-")), false, `${s.id} nfqws2 args must strip WinDivert --wf-* flags`);
+        assert.ok(spec.args.some((a) => a.includes("50000-65535")), `${s.id} nfqws2 args must cover 50000-65535`);
+        assert.ok(spec.args.some((a) => a.includes("3478")), `${s.id} nfqws2 args must cover STUN 3478`);
+        for (const a of spec.args) {
+            assert.equal(/[^\x20-\x7e]/.test(a), false, `Non-ASCII nfqws2 arg in ${s.id}: ${a}`);
+            assert.equal(/\s/.test(a), false, `Whitespace in nfqws2 arg in ${s.id}: ${a}`);
+        }
+        const nft = buildNftablesRuleset({
+            tcpPorts: spec.tcpPorts,
+            udpPorts: spec.udpPorts,
+            qnum: spec.qnum,
+            fwmark: spec.fwmark
+        });
+        assert.match(nft, /table inet woulddiscord/);
+        assert.match(nft, /chain predefrag/);
+        assert.match(nft, /type filter hook output priority -401; policy accept;/);
+        assert.match(nft, /meta mark and 0x40000000 != 0 notrack/);
+        assert.match(nft, /type filter hook postrouting priority srcnat \+ 1; policy accept;/);
+        assert.match(nft, /meta mark and 0x40000000 != 0 return/);
+        assert.match(nft, /oifname "lo" return/);
+        assert.match(nft, /iifname "lo" return/);
+        assert.match(nft, /queue num 200 bypass/);
+        assert.match(nft, /udp sport \{/);
+        if (s.managesTcp) {
+            assert.match(nft, /tcp dport \{/);
+            assert.match(nft, /tcp sport \{/);
+            assert.match(nft, /syn \| ack/);
+            assert.match(nft, /fin \| rst/);
+        } else {
+            assert.doesNotMatch(nft, /tcp dport \{/);
+            assert.doesNotMatch(nft, /tcp sport \{/);
+        }
+        const ipt = buildIptablesSpec({ tcpPorts: spec.tcpPorts, udpPorts: spec.udpPorts });
+        assert.ok(ipt.udpMultiport.includes("19294:19344"), "iptables multiport must convert '-' ranges to ':'");
+        assert.ok(ipt.udpMultiport.includes("50000:65535"));
+    }
+
+    const udpOnlyPorts = extractStrategyPorts("flowseal_udp_only");
+    assert.equal(udpOnlyPorts.managesTcp, false);
+    assert.equal(udpOnlyPorts.tcpPorts, "");
+
+    assert.equal(portsToNftSet("80,443,19294-19344"), "80, 443, 19294-19344");
+    assert.equal(portsToIptablesMultiport("443,19294-19344"), "443,19294:19344");
+    assert.throws(() => portsToNftSet("443; rm -rf /"));
+    assert.throws(() => portsToNftSet("99999"));
+    assert.throws(() => portsToNftSet("500-100"));
+    assert.throws(() => buildNftablesRuleset({ tcpPorts: "", udpPorts: "" }));
+    assert.throws(() => buildNftablesRuleset({ tcpPorts: "443", tableName: "bad;name" }));
+
+    const trickyPath = "/home/Ярослав/My App's $(id) `x`/bin";
+    assert.equal(shQuote(trickyPath), "'/home/Ярослав/My App'\\''s $(id) `x`/bin'");
+    const guard = buildLinuxGuardScript({
+        strategyId: "flowseal_general",
+        sourceBinDir: trickyPath,
+        domainsPath: "/home/Ярослав/My App/discord-domains.txt",
+        runFile: "/home/Ярослав/nfqws.run",
+        deadFile: "/home/Ярослав/nfqws.dead",
+        guardPidFile: "/home/Ярослав/nfqws-guard.pid",
+        outLog: "/home/Ярослав/nfqws.out.log",
+        errLog: "/home/Ярослав/nfqws.err.log"
+    });
+    assert.equal(guard.startsWith("#!/bin/sh\n"), true);
+    assert.equal(guard.includes("\r"), false, "Linux guard script must use LF line endings only");
+    assert.match(guard, /trap cleanup EXIT INT TERM HUP/);
+    assert.match(guard, /GUARD_PID_FILE=/);
+    assert.match(guard, /IPT_RAW_CHAIN=/);
+    assert.match(guard, /-j NOTRACK/);
+    assert.match(guard, /EXEDIR="\$WORK"/);
+    assert.match(guard, /nft -f - <<'WD_NFT_EOF'/);
+    assert.match(guard, /apply_ipt_family iptables 0/);
+    assert.ok(guard.includes(`SRC_BIN_DIR=${shQuote(trickyPath)}`));
+    console.log("[PASS] Linux nfqws2 args, nftables/iptables rules, SHA-256 map & guard script safety passed");
 
     // 5. Desktop App HTTP server + API endpoints
     const app = await startAppServer({ noUi: true });

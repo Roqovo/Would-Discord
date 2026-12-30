@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isNfqwsAlive, startLinuxNfqwsWatcher } from "../network/linux-nfqws.mjs";
 import { probeDiscordConnectivity } from "../network/prober.mjs";
 import { startTlsSplitProxy } from "../network/tls-split-proxy.mjs";
 import { getZapretStrategy, ZAPRET_STRATEGIES } from "../network/zapret-strategies.mjs";
@@ -61,6 +62,9 @@ async function waitForZapretAlive(timeoutMs) {
 }
 
 export function isZapretAlive() {
+    if (process.platform === "linux") {
+        return isNfqwsAlive();
+    }
     return new Promise((resolve) => {
         if (process.platform !== "win32") return resolve(false);
         const proc = spawn("tasklist.exe", ["/FI", "IMAGENAME eq winws2.exe", "/NH"], {
@@ -136,6 +140,23 @@ function syncAsciiRuntimeDir(sourceBinDir) {
 }
 
 export async function startZapretWatcher(binDir, strategyId, onLog) {
+    if (process.platform === "linux") {
+        fs.mkdirSync(APP_DATA_DIR, { recursive: true, mode: 0o700 });
+        const runtimeDomainsPath = path.join(APP_DATA_DIR, "discord-domains.txt");
+        if (fs.existsSync(DOMAINS_PATH)) {
+            fs.writeFileSync(runtimeDomainsPath, fs.readFileSync(DOMAINS_PATH));
+        }
+        return startLinuxNfqwsWatcher({
+            binDir,
+            workDir: APP_DATA_DIR,
+            domainsPath: runtimeDomainsPath,
+            strategyId,
+            onLog
+        });
+    }
+    if (process.platform !== "win32") {
+        throw new Error(`Системный обход Zapret не поддерживается на платформе ${process.platform}`);
+    }
     const strategy = getZapretStrategy(strategyId);
     const runtimeBinDir = syncAsciiRuntimeDir(binDir);
     const winwsExe = path.join(runtimeBinDir, "winws2.exe");
@@ -325,8 +346,17 @@ export async function startDiscordSession(options = {}) {
             killer.on("exit", resolve);
             killer.on("error", resolve);
         });
+    } else if (process.platform === "linux") {
+        await new Promise((resolve) => {
+            const killer = discord.flatpakId
+                ? spawn(discord.exePath, ["kill", discord.flatpakId], { stdio: "ignore" })
+                : spawn("pkill", ["-x", discord.channel], { stdio: "ignore" });
+            killer.on("exit", resolve);
+            killer.on("error", resolve);
+        });
     }
-    const discordProc = spawn(discord.exePath, extraDiscordArgs, {
+    const spawnArgs = [...(Array.isArray(discord.launchPrefix) ? discord.launchPrefix : []), ...extraDiscordArgs];
+    const discordProc = spawn(discord.exePath, spawnArgs, {
         stdio: "ignore",
         detached: false
     });

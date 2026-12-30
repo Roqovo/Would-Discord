@@ -187,11 +187,25 @@ function isAllowedLocalRequest(req, boundPort) {
 }
 
 function findEdgePath() {
+    if (process.platform !== "win32") return null;
     const candidates = [
         path.join(process.env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)", "Microsoft\\Edge\\Application\\msedge.exe"),
         path.join(process.env.PROGRAMFILES || "C:\\Program Files", "Microsoft\\Edge\\Application\\msedge.exe")
     ];
     return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+function findLinuxAppBrowser() {
+    if (process.platform !== "linux") return null;
+    const names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"];
+    const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+    for (const name of names) {
+        for (const dir of pathDirs) {
+            const candidate = path.join(dir, name);
+            if (fs.existsSync(candidate)) return candidate;
+        }
+    }
+    return null;
 }
 
 export async function startAppServer(options = {}) {
@@ -383,10 +397,10 @@ export async function startAppServer(options = {}) {
     let uiProc = null;
     uiOpen = !options.noUi;
     if (!options.noUi) {
-        const edge = findEdgePath();
-        if (edge) {
-            uiProc = spawn(edge, [`--app=${appUrl}`, "--window-size=900,720"], { stdio: "ignore" });
-            uiProc.once("error", (err) => broadcastLog(`Не удалось открыть окно Edge: ${err.message}`));
+        const appBrowser = process.platform === "linux" ? findLinuxAppBrowser() : findEdgePath();
+        if (appBrowser) {
+            uiProc = spawn(appBrowser, [`--app=${appUrl}`, "--window-size=900,720"], { stdio: "ignore" });
+            uiProc.once("error", (err) => broadcastLog(`Не удалось открыть окно браузера: ${err.message}`));
             uiProc.once("exit", async () => {
                 uiOpen = false;
                 // Keep bypass alive while Discord is running; exit cleanly once Discord closes
@@ -396,6 +410,9 @@ export async function startAppServer(options = {}) {
                     server.close(() => process.exit(0));
                 }
             });
+        } else if (process.platform === "linux") {
+            const opener = spawn("xdg-open", [appUrl], { stdio: "ignore" });
+            opener.once("error", (err) => broadcastLog(`Не удалось открыть браузер (xdg-open): ${err.message}. Открой вручную: ${appUrl}`));
         } else {
             spawn("cmd.exe", ["/c", "start", "", appUrl], { stdio: "ignore", windowsHide: true });
         }

@@ -1,7 +1,7 @@
 {
   "name": "would-discord",
   "version": "0.7.14",
-  "description": "Standalone Discord client for Windows & Android with built-in DoH/TLS-Split networking, themes, and profile styles",
+  "description": "Standalone Discord client for Windows, Linux & Android with built-in DoH/TLS-Split networking, themes, and profile styles",
   "main": "src/electron/main.mjs",
   "private": true,
   "scripts": {
@@ -13,7 +13,8 @@
     "test:network": "node tests/network.test.mjs",
     "test:plugins": "node tests/plugins.test.mjs",
     "typecheck": "tsc --noEmit",
-    "dist": "electron-builder --win nsis --publish never"
+    "dist": "electron-builder --win nsis --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
   },
   "build": {
     "appId": "xyz.would.discord",
@@ -53,6 +54,39 @@
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
       "installerHeaderIcon": "assets/icon.ico"
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "category": "Network",
+      "executableName": "would-discord",
+      "synopsis": "Would Discord — Discord client with built-in DoH, TLS-Split and nfqws2 voice bypass",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "deb": {
+      "recommends": [
+        "nftables",
+        "pkexec",
+        "tar"
+      ]
     }
   },
   "devDependencies": {

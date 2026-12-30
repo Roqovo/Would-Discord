@@ -1,0 +1,137 @@
+name: Linux CI & Package
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/network/**"
+      - "src/launcher/**"
+      - "src/electron/**"
+      - "src/plugins/modSettings/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - "WouldDiscord.sh"
+      - ".github/workflows/ci-linux.yml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install system tools (nftables)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nftables
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run typecheck & tests
+        run: |
+          npm run typecheck
+          node tests/network.test.mjs
+          node tests/plugins.test.mjs
+
+      - name: Verify POSIX shell scripts & real nftables ruleset
+        run: |
+          test -x WouldDiscord.sh
+          sh -n WouldDiscord.sh
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import { spawnSync } from "node:child_process";
+            import { buildLinuxGuardScript, buildNftablesRuleset } from "./src/network/linux-nfqws.mjs";
+            import { buildNfqws2Args, ZAPRET_STRATEGIES } from "./src/network/zapret-strategies.mjs";
+
+            for (const s of ZAPRET_STRATEGIES) {
+              const guard = buildLinuxGuardScript({
+                strategyId: s.id,
+                sourceBinDir: "/home/Тест User/Would Discord/bin",
+                domainsPath: "/home/Тест User/Would Discord/domains.txt",
+                runFile: "/tmp/wd.run",
+                deadFile: "/tmp/wd.dead",
+                guardPidFile: "/tmp/wd-guard.pid",
+                outLog: "/tmp/wd.out",
+                errLog: "/tmp/wd.err"
+              });
+              const guardFile = `/tmp/check-${s.id}.sh`;
+              fs.writeFileSync(guardFile, guard, "utf8");
+              const shRes = spawnSync("sh", ["-n", guardFile], { stdio: "inherit" });
+              if (shRes.status !== 0) throw new Error(`sh -n failed for ${s.id}`);
+
+              const spec = buildNfqws2Args(s.id);
+              const nftRules = buildNftablesRuleset({
+                tcpPorts: spec.tcpPorts,
+                udpPorts: spec.udpPorts,
+                qnum: spec.qnum,
+                fwmark: spec.fwmark
+              });
+              const nftRes = spawnSync("sudo", ["nft", "-c", "-f", "-"], {
+                input: nftRules,
+                stdio: ["pipe", "inherit", "inherit"]
+              });
+              if (nftRes.status !== 0) throw new Error(`nft -c failed for ${s.id}`);
+              console.log(`[PASS] ${s.id}: sh -n & nft -c OK`);
+            }
+          '
+
+      - name: Smoke-test real nfqws2 startup for all strategies
+        run: |
+          node --input-type=module -e '
+            import crypto from "node:crypto";
+            import fs from "node:fs";
+            import path from "node:path";
+            import { spawnSync } from "node:child_process";
+            import { ensureZapretInstalled, findZapretBinDir } from "./src/launcher/bootstrap.mjs";
+            import { buildNfqws2Args, ZAPRET_STRATEGIES } from "./src/network/zapret-strategies.mjs";
+
+            const binDir = await ensureZapretInstalled((m) => console.log(m));
+            if (!findZapretBinDir()) throw new Error("findZapretBinDir returned null");
+            fs.copyFileSync("src/network/discord-domains.txt", path.join(binDir, "discord-domains.txt"));
+
+            const ver = spawnSync(path.join(binDir, "nfqws2"), ["--version"], { cwd: binDir, encoding: "utf8" });
+            console.log("nfqws2 --version:", ver.status, (ver.stdout || ver.stderr).trim());
+
+            for (const s of ZAPRET_STRATEGIES) {
+              const spec = buildNfqws2Args(s.id);
+              const res = spawnSync(
+                "sudo",
+                ["timeout", "1.5", "env", `EXEDIR=${binDir}`, path.join(binDir, "nfqws2"), ...spec.args],
+                { cwd: binDir, encoding: "utf8" }
+              );
+              // Exit 124 means timeout killed a healthy running nfqws2 waiting on NFQUEUE
+              if (res.status !== 124) {
+                console.error(`FAIL ${s.id} status=${res.status}\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
+                process.exit(1);
+              }
+              console.log(`[PASS] ${s.id}: nfqws2 initialized cleanly (Lua + blobs + args OK)`);
+            }
+          '
+
+      - name: Build Linux packages (AppImage, deb, tar.gz)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist:linux
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/Would Discord-*.AppImage
+            dist/*.deb
+            dist/would-discord-*.tar.gz

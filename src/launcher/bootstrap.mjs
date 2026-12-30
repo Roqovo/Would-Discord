@@ -1,21 +1,35 @@
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+    getLinuxNfqwsArch,
+    ZAPRET2_TARBALL_URL,
+    ZAPRET2_VERSION
+} from "../network/linux-nfqws.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
 
-export const APP_DATA_DIR = path.join(
-    process.env.LOCALAPPDATA || path.join(ROOT, ".cache"),
-    "WouldDiscord"
-);
+function resolveAppDataDir() {
+    if (process.platform === "win32") {
+        return path.join(process.env.LOCALAPPDATA || path.join(ROOT, ".cache"), "WouldDiscord");
+    }
+    const xdgData = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+    return path.join(xdgData, "WouldDiscord");
+}
+
+export const APP_DATA_DIR = resolveAppDataDir();
 export const MANAGED_BIN_DIR = path.join(APP_DATA_DIR, "bin");
 export const LOCAL_BIN_DIR = path.join(ROOT, "bin");
 export const USER_SETTINGS_PATH = path.join(APP_DATA_DIR, "settings.json");
 
 const DISCORD_INSTALLER_URL =
     "https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64";
+const DISCORD_LINUX_TARBALL_URL =
+    "https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=linux&arch=x64&format=tar.gz";
 const FLOWSEAL_RAW_BASE =
     "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main";
 
@@ -108,7 +122,66 @@ export function saveUserSettings(patch) {
     return merged;
 }
 
+function findFlatpakBinary(pathDirs) {
+    for (const candidate of ["/usr/bin/flatpak", ...pathDirs.map((d) => path.join(d, "flatpak"))]) {
+        if (fs.existsSync(candidate)) return candidate;
+    }
+    return null;
+}
+
+function findLinuxDiscordInstall(preferredChannel = "auto") {
+    const channelDefs = [
+        { channel: "Discord", bins: ["discord", "Discord"], flatpakId: "com.discordapp.Discord", dirs: [path.join(APP_DATA_DIR, "discord", "Discord"), "/opt/discord/Discord", "/usr/share/discord/Discord"] },
+        { channel: "DiscordPTB", bins: ["discord-ptb", "DiscordPTB"], flatpakId: "com.discordapp.DiscordPTB", dirs: ["/opt/discord-ptb/DiscordPTB", "/usr/share/discord-ptb/DiscordPTB"] },
+        { channel: "DiscordCanary", bins: ["discord-canary", "DiscordCanary"], flatpakId: "com.discordapp.DiscordCanary", dirs: ["/opt/discord-canary/DiscordCanary", "/usr/share/discord-canary/DiscordCanary"] }
+    ];
+    const filtered = preferredChannel === "auto"
+        ? channelDefs
+        : channelDefs.filter((c) => c.channel === preferredChannel);
+
+    const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+    for (const def of filtered) {
+        for (const p of def.dirs) {
+            if (fs.existsSync(p)) {
+                return { channel: def.channel, exePath: p, baseDir: path.dirname(p), appDir: "linux" };
+            }
+        }
+        for (const dir of pathDirs) {
+            for (const binName of def.bins) {
+                const candidate = path.join(dir, binName);
+                if (fs.existsSync(candidate)) {
+                    return { channel: def.channel, exePath: candidate, baseDir: dir, appDir: "system" };
+                }
+            }
+        }
+        if (def.channel === "Discord" && fs.existsSync("/snap/bin/discord")) {
+            return { channel: "Discord", exePath: "/snap/bin/discord", baseDir: "/snap/bin", appDir: "snap" };
+        }
+        const flatpakBin = findFlatpakBinary(pathDirs);
+        if (flatpakBin && def.flatpakId) {
+            const flatpakRoots = [
+                path.join(os.homedir(), ".local", "share", "flatpak", "app", def.flatpakId),
+                path.join("/var/lib/flatpak/app", def.flatpakId)
+            ];
+            if (flatpakRoots.some((root) => fs.existsSync(root))) {
+                return {
+                    channel: def.channel,
+                    exePath: flatpakBin,
+                    launchPrefix: ["run", def.flatpakId],
+                    flatpakId: def.flatpakId,
+                    baseDir: path.dirname(flatpakBin),
+                    appDir: "flatpak"
+                };
+            }
+        }
+    }
+    return null;
+}
+
 export function findDiscordInstall(preferredChannel = "auto") {
+    if (process.platform === "linux") {
+        return findLinuxDiscordInstall(preferredChannel);
+    }
     const localAppData = process.env.LOCALAPPDATA;
     if (!localAppData) return null;
 
@@ -138,11 +211,20 @@ export function findDiscordInstall(preferredChannel = "auto") {
 }
 
 export function findZapretBinDir() {
-    const requiredBin = [...ZAPRET_CORE_FILES, ...ZAPRET_FAKE_FILES];
+    const coreFiles = process.platform === "linux" ? ["nfqws2"] : ZAPRET_CORE_FILES;
+    const requiredBin = [...coreFiles, ...ZAPRET_FAKE_FILES];
     for (const dir of [LOCAL_BIN_DIR, MANAGED_BIN_DIR]) {
         const binOk = requiredBin.every((name) => fs.existsSync(path.join(dir, name)));
         const luaOk = ZAPRET_LUA_FILES.every((name) => fs.existsSync(path.join(dir, "lua", name)));
         if (binOk && luaOk) {
+            if (process.platform === "linux") {
+                const nfqPath = path.join(dir, "nfqws2");
+                try {
+                    fs.accessSync(nfqPath, fs.constants.X_OK);
+                } catch {
+                    try { fs.chmodSync(nfqPath, 0o755); } catch { return null; }
+                }
+            }
             return dir;
         }
     }
@@ -265,15 +347,145 @@ async function runWithConcurrency(items, limit, worker) {
     await Promise.all(runners);
 }
 
+function extractTarEntryBuffer(tarballPath, entryPath, maxBytes = 10 * 1024 * 1024) {
+    return new Promise((resolve, reject) => {
+        const proc = spawn("tar", ["-xzf", tarballPath, "-O", entryPath], {
+            stdio: ["ignore", "pipe", "pipe"]
+        });
+        const chunks = [];
+        let total = 0;
+        let stderr = "";
+        let settled = false;
+        const fail = (err) => {
+            if (settled) return;
+            settled = true;
+            try { proc.kill(); } catch {}
+            reject(err);
+        };
+        proc.stdout.on("data", (d) => {
+            total += d.length;
+            if (total > maxBytes) {
+                fail(new Error(`Распакованный файл превышает лимит (${maxBytes} Б)`));
+                return;
+            }
+            chunks.push(d);
+        });
+        proc.stderr.on("data", (d) => {
+            if (stderr.length < 4096) stderr += d.toString();
+        });
+        proc.once("error", fail);
+        proc.once("exit", (code) => {
+            if (settled) return;
+            settled = true;
+            if (code === 0) resolve(Buffer.concat(chunks, total));
+            else reject(new Error(stderr.trim() || `tar завершился с кодом ${code}`));
+        });
+    });
+}
+
+function runCommandSimple(cmd, args, timeoutMs = 60_000) {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        const proc = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"] });
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try { proc.kill(); } catch {}
+            reject(new Error(`${cmd} timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+        let stderr = "";
+        proc.stderr.on("data", (d) => {
+            if (stderr.length < 4096) stderr += d.toString();
+        });
+        proc.once("error", (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+        });
+        proc.once("exit", (code) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (code === 0) resolve();
+            else reject(new Error(stderr.trim() || `${cmd} exited with code ${code}`));
+        });
+    });
+}
+
+async function ensureLinuxNfqwsInstalled(onLog) {
+    const archInfo = getLinuxNfqwsArch(process.arch);
+    if (!archInfo) {
+        throw new Error(`Архитектура Linux "${process.arch}" пока не поддерживается для автозагрузки nfqws2`);
+    }
+
+    onLog?.(`Скачивание движка голоса для Linux (zapret2 ${ZAPRET2_VERSION} / ${archInfo.dir})...`);
+    fs.mkdirSync(path.join(MANAGED_BIN_DIR, "lua"), { recursive: true });
+    fs.mkdirSync(path.join(APP_DATA_DIR, "tmp"), { recursive: true });
+
+    const tarballPath = path.join(APP_DATA_DIR, "tmp", `zapret2-${ZAPRET2_VERSION}.tar.gz`);
+    const entryPath = `zapret2-${ZAPRET2_VERSION}/binaries/${archInfo.dir}/nfqws2`;
+    const nfqDest = path.join(MANAGED_BIN_DIR, "nfqws2");
+    const nfqTmp = `${nfqDest}.part`;
+
+    try {
+        await downloadFile(ZAPRET2_TARBALL_URL, tarballPath, onLog, 60_000, 40 * 1024 * 1024);
+        onLog?.("Извлечение и проверка SHA-256 бинарника nfqws2...");
+        const nfqBuf = await extractTarEntryBuffer(tarballPath, entryPath);
+        const actualSha = crypto.createHash("sha256").update(nfqBuf).digest("hex");
+        if (actualSha !== archInfo.sha256) {
+            throw new Error(`Не совпала SHA-256 контрольная сумма nfqws2 (ожидалась ${archInfo.sha256.slice(0, 12)}…, получена ${actualSha.slice(0, 12)}…)`);
+        }
+        fs.writeFileSync(nfqTmp, nfqBuf, { mode: 0o755 });
+        fs.renameSync(nfqTmp, nfqDest);
+        fs.chmodSync(nfqDest, 0o755);
+
+        // Extract core Lua libraries straight from the verified zapret2 tarball
+        for (const luaName of ["zapret-lib.lua", "zapret-antidpi.lua"]) {
+            const luaEntry = `zapret2-${ZAPRET2_VERSION}/lua/${luaName}`;
+            const luaBuf = await extractTarEntryBuffer(tarballPath, luaEntry, 2 * 1024 * 1024);
+            fs.writeFileSync(path.join(MANAGED_BIN_DIR, "lua", luaName), luaBuf, { mode: 0o644 });
+        }
+    } finally {
+        try { if (fs.existsSync(tarballPath)) fs.unlinkSync(tarballPath); } catch {}
+        try { if (fs.existsSync(nfqTmp)) fs.unlinkSync(nfqTmp); } catch {}
+    }
+
+    onLog?.("Скачивание blobs.lua и шаблонов пакетов...");
+    const downloads = [
+        ...ZAPRET_FAKE_FILES.map((name) => ({
+            url: `${FLOWSEAL_RAW_BASE}/bin/${name}`,
+            dest: path.join(MANAGED_BIN_DIR, name)
+        })),
+        {
+            url: `${FLOWSEAL_RAW_BASE}/lua/blobs.lua`,
+            dest: path.join(MANAGED_BIN_DIR, "lua", "blobs.lua")
+        }
+    ];
+    await runWithConcurrency(downloads, 6, (item) => downloadFile(item.url, item.dest, onLog, 15_000));
+
+    const verified = findZapretBinDir();
+    if (!verified) {
+        throw new Error("Не удалось проверить nfqws2 / lua после скачивания");
+    }
+    onLog?.("Движок голоса nfqws2 успешно установлен!");
+    return verified;
+}
+
 /**
- * Automatically downloads and extracts official zapret-win-bundle binaries
- * (winws.exe + WinDivert) into %LOCALAPPDATA%\WouldDiscord\bin without manual steps.
+ * Automatically downloads and extracts official zapret2 binaries:
+ * - Windows: winws2.exe + WinDivert + Lua/fake blobs from Flowseal
+ * - Linux: nfqws2 (SHA-256 verified from bol-van/zapret2) + Lua/fake blobs from Flowseal
  */
 export async function ensureZapretInstalled(onLog) {
     const existing = findZapretBinDir();
     if (existing) {
         onLog?.(`Движок полного обхода (чат + голос) уже установлен: ${existing}`);
         return existing;
+    }
+
+    if (process.platform === "linux") {
+        return ensureLinuxNfqwsInstalled(onLog);
     }
 
     onLog?.("Скачивание движка голоса (winws2.exe + WinDivert + Lua-профили)...");
@@ -303,13 +515,30 @@ export async function ensureZapretInstalled(onLog) {
 }
 
 /**
- * Downloads official DiscordSetup.exe and starts installation if Discord is missing.
+ * Downloads official Discord installer (Windows .exe or Linux .tar.gz) if Discord is missing.
  */
 export async function downloadAndInstallDiscord(onLog) {
     const existing = findDiscordInstall("auto");
     if (existing) {
         onLog?.(`Discord уже установлен: ${existing.exePath}`);
         return existing;
+    }
+    if (process.platform === "linux") {
+        const tarPath = path.join(APP_DATA_DIR, "tmp", "discord-linux.tar.gz");
+        const destDir = path.join(APP_DATA_DIR, "discord");
+        await downloadFile(DISCORD_LINUX_TARBALL_URL, tarPath, onLog, 120_000, 250 * 1024 * 1024);
+        onLog?.("Распаковка Discord для Linux...");
+        try {
+            fs.mkdirSync(destDir, { recursive: true });
+            await runCommandSimple("tar", ["-xzf", tarPath, "-C", destDir, "--strip-components=1"], 60_000);
+        } finally {
+            try { if (fs.existsSync(tarPath)) fs.unlinkSync(tarPath); } catch {}
+        }
+        const installed = findDiscordInstall("auto");
+        if (!installed) {
+            throw new Error("Распаковка завершилась, но Discord не найден в " + destDir);
+        }
+        return installed;
     }
     const installerPath = path.join(APP_DATA_DIR, "tmp", "DiscordSetup.exe");
     await downloadFile(DISCORD_INSTALLER_URL, installerPath, onLog, 120_000, 250 * 1024 * 1024);
@@ -361,9 +590,40 @@ export async function downloadAndInstallDiscord(onLog) {
 }
 
 /**
- * Creates a clean Desktop shortcut ("Would Discord.lnk") for one-click launch.
+ * Creates a clean Desktop shortcut ("Would Discord.lnk" on Windows or .desktop on Linux).
  */
 export async function createDesktopShortcut() {
+    if (process.platform === "linux") {
+        const targetSh = path.join(ROOT, "WouldDiscord.sh");
+        if (!fs.existsSync(targetSh)) {
+            throw new Error(`Не найден файл запуска: ${targetSh}`);
+        }
+        try { fs.chmodSync(targetSh, 0o755); } catch {}
+        const iconPath = path.join(ROOT, "assets", "icon.png");
+        const desktopEntry = [
+            "[Desktop Entry]",
+            "Type=Application",
+            "Name=Would Discord",
+            "Comment=Запуск Discord без VPN",
+            `Exec="${targetSh.replace(/"/g, '\\"')}"`,
+            `Path=${ROOT}`,
+            ...(fs.existsSync(iconPath) ? [`Icon=${iconPath}`] : []),
+            "Terminal=false",
+            "Categories=Network;InstantMessaging;",
+            ""
+        ].join("\n");
+        const appsDir = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "applications");
+        fs.mkdirSync(appsDir, { recursive: true });
+        const appFile = path.join(appsDir, "would-discord.desktop");
+        fs.writeFileSync(appFile, desktopEntry, { encoding: "utf8", mode: 0o755 });
+        const desktopDir = path.join(os.homedir(), "Desktop");
+        if (fs.existsSync(desktopDir)) {
+            const deskFile = path.join(desktopDir, "Would Discord.desktop");
+            fs.writeFileSync(deskFile, desktopEntry, { encoding: "utf8", mode: 0o755 });
+            return deskFile;
+        }
+        return appFile;
+    }
     const targetCmd = path.join(ROOT, "WouldDiscord.cmd");
     if (!fs.existsSync(targetCmd)) {
         throw new Error(`Не найден файл запуска: ${targetCmd}`);

@@ -136,3 +136,60 @@ export const ZAPRET_STRATEGIES = [
 export function getZapretStrategy(id) {
     return ZAPRET_STRATEGIES.find((s) => s.id === id) || ZAPRET_STRATEGIES[0];
 }
+
+const WINDIVERT_ONLY_PREFIXES = [
+    "--wf-tcp-out=",
+    "--wf-udp-out=",
+    "--wf-tcp-in=",
+    "--wf-udp-in=",
+    "--wf-raw=",
+    "--wf-raw-part=",
+    "--wf-raw-filter=",
+    "--wf-save=",
+    "--wf-iface=",
+    "--wf-l3=",
+    "--wf-filter-lan",
+    "--wf-tcp-empty"
+];
+
+/**
+ * Extracts TCP and UDP port specs from a strategy's WinDivert filter args
+ * so Linux nftables/iptables rules always mirror the exact strategy ports.
+ */
+export function extractStrategyPorts(id) {
+    const strategy = getZapretStrategy(id);
+    const args = strategy.buildArgs();
+    let tcpPorts = "";
+    let udpPorts = "";
+    for (const arg of args) {
+        if (arg.startsWith("--wf-tcp-out=")) tcpPorts = arg.slice("--wf-tcp-out=".length);
+        else if (arg.startsWith("--wf-udp-out=")) udpPorts = arg.slice("--wf-udp-out=".length);
+    }
+    return { tcpPorts, udpPorts, managesTcp: Boolean(strategy.managesTcp && tcpPorts) };
+}
+
+/**
+ * Translates a Flowseal zapret2 strategy into Linux nfqws2 CLI arguments
+ * (replacing WinDivert port filters with --qnum and --fwmark).
+ */
+export function buildNfqws2Args(id, options = {}) {
+    const strategy = getZapretStrategy(id);
+    const qnumRaw = Number(options.qnum ?? 200);
+    const qnum = Number.isInteger(qnumRaw) && qnumRaw >= 1 && qnumRaw <= 65535 ? qnumRaw : 200;
+    const fwmarkRaw = String(options.fwmark ?? "0x40000000").trim();
+    const fwmark = /^(?:0x[0-9a-fA-F]+|\d+)$/.test(fwmarkRaw) ? fwmarkRaw : "0x40000000";
+
+    const rawArgs = strategy.buildArgs();
+    const { tcpPorts, udpPorts, managesTcp } = extractStrategyPorts(strategy.id);
+    const filtered = rawArgs.filter((arg) => !WINDIVERT_ONLY_PREFIXES.some((prefix) => arg.startsWith(prefix)));
+
+    return {
+        strategyId: strategy.id,
+        qnum,
+        fwmark,
+        tcpPorts,
+        udpPorts,
+        managesTcp,
+        args: [`--qnum=${qnum}`, `--fwmark=${fwmark}`, ...filtered]
+    };
+}

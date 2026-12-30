@@ -1,0 +1,639 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { buildNfqws2Args, getZapretStrategy } from "./zapret-strategies.mjs";
+
+export const ZAPRET2_VERSION = "v1.0.9";
+export const ZAPRET2_TARBALL_URL = `https://github.com/bol-van/zapret2/releases/download/${ZAPRET2_VERSION}/zapret2-${ZAPRET2_VERSION}.tar.gz`;
+export const DEFAULT_NFQWS_QNUM = 200;
+export const DEFAULT_NFQWS_FWMARK = "0x40000000";
+export const NFT_TABLE_NAME = "woulddiscord";
+export const IPT_CHAIN_NAME = "WOULD_DISCORD_OUT";
+
+// Verified SHA-256 checksums from bol-van/zapret2 v1.0.9 sha256sum.txt
+export const LINUX_NFQWS2_ARCH_MAP = {
+    x64: {
+        dir: "linux-x86_64",
+        sha256: "4b2e7811b1f69968792702dc69a9b899055d42ac3195738fe2476cade6811936"
+    },
+    arm64: {
+        dir: "linux-arm64",
+        sha256: "adfab62bed1d16c8994968413efbfabef399eca09f6f542466d44857eb2f0484"
+    },
+    arm: {
+        dir: "linux-arm",
+        sha256: "49d66699d61683b96de13aa48c0bf78291c4cb9e7455d758c58cb82aa309774f"
+    },
+    ia32: {
+        dir: "linux-x86",
+        sha256: "69d15a4547f85b36557a552a1128bd89d16c20ba3f8701e21285359ae7906f26"
+    },
+    riscv64: {
+        dir: "linux-riscv64",
+        sha256: "99cfdb108a5ce730800f57af1d0c87d06a1113080453e040235229d2a9b141c2"
+    }
+};
+
+const PORT_SPEC_RE = /^\d{1,5}(?:-\d{1,5})?(?:,\d{1,5}(?:-\d{1,5})?)*$/;
+const SAFE_IDENT_RE = /^[A-Za-z0-9_]+$/;
+const SAFE_FWMARK_RE = /^(?:0x[0-9a-fA-F]{1,8}|\d{1,10})$/;
+
+export function getLinuxNfqwsArch(nodeArch = process.arch) {
+    return LINUX_NFQWS2_ARCH_MAP[nodeArch] || null;
+}
+
+/**
+ * Safely quotes a string for POSIX /bin/sh using single quotes.
+ * @param {string} value
+ * @returns {string}
+ */
+export function shQuote(value) {
+    return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+function validatePortSpec(portsStr) {
+    const clean = String(portsStr || "").trim();
+    if (!clean) return "";
+    if (!PORT_SPEC_RE.test(clean)) {
+        throw new Error(`Invalid port specification: ${clean}`);
+    }
+    for (const part of clean.split(",")) {
+        const bounds = part.split("-").map(Number);
+        if (bounds.some((n) => !Number.isInteger(n) || n < 1 || n > 65535)) {
+            throw new Error(`Port out of range in specification: ${clean}`);
+        }
+        if (bounds.length === 2 && bounds[0] > bounds[1]) {
+            throw new Error(`Invalid port range in specification: ${clean}`);
+        }
+    }
+    return clean;
+}
+
+export function portsToNftSet(portsStr) {
+    const valid = validatePortSpec(portsStr);
+    if (!valid) return "";
+    return valid.split(",").join(", ");
+}
+
+export function portsToIptablesMultiport(portsStr) {
+    const valid = validatePortSpec(portsStr);
+    if (!valid) return "";
+    return valid.replace(/-/g, ":");
+}
+
+function normalizeQueueAndMark(qnum, fwmark, name, fallbackName) {
+    const q = Number(qnum ?? DEFAULT_NFQWS_QNUM);
+    if (!Number.isInteger(q) || q < 1 || q > 65535) {
+        throw new Error(`Invalid NFQUEUE number: ${qnum}`);
+    }
+    const m = String(fwmark ?? DEFAULT_NFQWS_FWMARK).trim();
+    if (!SAFE_FWMARK_RE.test(m)) {
+        throw new Error(`Invalid fwmark value: ${fwmark}`);
+    }
+    const ident = String(name || fallbackName).trim();
+    if (!SAFE_IDENT_RE.test(ident)) {
+        throw new Error(`Invalid firewall identifier: ${name}`);
+    }
+    return { q, m, ident };
+}
+
+/**
+ * Builds an nftables ruleset following bol-van/zapret2 v1.0.9 guidance:
+ * - predefrag (output -401): marks raw-injected fwmark packets as notrack so
+ *   conntrack/NAT never drops fakedsplit/fake packets with shifted seq/ack/ts
+ * - postnat (postrouting srcnat+1): queues initial outgoing packets + FIN/RST
+ * - pre (prerouting filter): queues incoming SYN-ACK, FIN/RST and initial replies
+ *   for conntrack accuracy and cleanup
+ */
+export function buildNftablesRuleset({
+    tcpPorts = "",
+    udpPorts = "",
+    qnum = DEFAULT_NFQWS_QNUM,
+    fwmark = DEFAULT_NFQWS_FWMARK,
+    tableName = NFT_TABLE_NAME
+} = {}) {
+    const { q, m, ident } = normalizeQueueAndMark(qnum, fwmark, tableName, NFT_TABLE_NAME);
+    const nftTcp = portsToNftSet(tcpPorts);
+    const nftUdp = portsToNftSet(udpPorts);
+
+    if (!nftTcp && !nftUdp) {
+        throw new Error("At least one of tcpPorts or udpPorts must be provided");
+    }
+
+    const ipv4Reserved = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4";
+    const ipv6Reserved = "::1, fc00::/7, fe80::/10, ff00::/8";
+
+    const lines = [
+        `table inet ${ident} {`,
+        `    chain predefrag {`,
+        `        type filter hook output priority -401; policy accept;`,
+        `        meta mark and ${m} != 0 notrack`,
+        `    }`,
+        `    chain postnat {`,
+        `        type filter hook postrouting priority srcnat + 1; policy accept;`,
+        `        oifname "lo" return`,
+        `        meta mark and ${m} != 0 return`,
+        `        ip daddr { ${ipv4Reserved} } return`,
+        `        ip6 daddr { ${ipv6Reserved} } return`
+    ];
+    if (nftTcp) {
+        lines.push(`        tcp dport { ${nftTcp} } ct original packets 1-12 queue num ${q} bypass`);
+        lines.push(`        tcp dport { ${nftTcp} } tcp flags & (fin | rst) != 0 queue num ${q} bypass`);
+    }
+    if (nftUdp) {
+        lines.push(`        udp dport { ${nftUdp} } ct original packets 1-16 queue num ${q} bypass`);
+    }
+    lines.push(`    }`);
+    lines.push(`    chain pre {`);
+    lines.push(`        type filter hook prerouting priority filter; policy accept;`);
+    lines.push(`        iifname "lo" return`);
+    lines.push(`        ip saddr { ${ipv4Reserved} } return`);
+    lines.push(`        ip6 saddr { ${ipv6Reserved} } return`);
+    if (nftTcp) {
+        lines.push(`        tcp sport { ${nftTcp} } ct reply packets 1-6 queue num ${q} bypass`);
+        lines.push(`        tcp sport { ${nftTcp} } tcp flags & (syn | ack) == (syn | ack) queue num ${q} bypass`);
+        lines.push(`        tcp sport { ${nftTcp} } tcp flags & (fin | rst) != 0 queue num ${q} bypass`);
+    }
+    if (nftUdp) {
+        lines.push(`        udp sport { ${nftUdp} } ct reply packets 1-6 queue num ${q} bypass`);
+    }
+    lines.push(`    }`);
+    lines.push(`}`);
+    return lines.join("\n") + "\n";
+}
+
+/**
+ * Generates an iptables/ip6tables fallback rule descriptor for older Linux systems without nftables.
+ */
+export function buildIptablesSpec({
+    tcpPorts = "",
+    udpPorts = "",
+    qnum = DEFAULT_NFQWS_QNUM,
+    fwmark = DEFAULT_NFQWS_FWMARK,
+    chainName = IPT_CHAIN_NAME
+} = {}) {
+    const { q, m, ident } = normalizeQueueAndMark(qnum, fwmark, chainName, IPT_CHAIN_NAME);
+    const iptTcp = portsToIptablesMultiport(tcpPorts);
+    const iptUdp = portsToIptablesMultiport(udpPorts);
+    if (!iptTcp && !iptUdp) {
+        throw new Error("At least one of tcpPorts or udpPorts must be provided");
+    }
+    return {
+        chainName: ident,
+        qnum: q,
+        fwmark: m,
+        tcpMultiport: iptTcp,
+        udpMultiport: iptUdp
+    };
+}
+
+/**
+ * Generates a self-cleaning POSIX /bin/sh guard script that:
+ * 1. Copies nfqws2 + Lua/blob assets to a root-only ASCII runtime dir (/run/woulddiscord.XXXXXX)
+ * 2. Sets up nftables (with automatic iptables/ip6tables fallback) with fwmark loop protection
+ * 3. Starts nfqws2 and monitors runFile; removes firewall rules and temp dir on exit/crash/stop
+ */
+export function buildLinuxGuardScript({
+    strategyId,
+    sourceBinDir,
+    domainsPath,
+    runFile,
+    deadFile,
+    guardPidFile = "",
+    outLog,
+    errLog,
+    qnum = DEFAULT_NFQWS_QNUM,
+    fwmark = DEFAULT_NFQWS_FWMARK,
+    tableName = NFT_TABLE_NAME,
+    chainName = IPT_CHAIN_NAME
+}) {
+    const spec = buildNfqws2Args(strategyId, { qnum, fwmark });
+    const nftRules = buildNftablesRuleset({
+        tcpPorts: spec.tcpPorts,
+        udpPorts: spec.udpPorts,
+        qnum: spec.qnum,
+        fwmark: spec.fwmark,
+        tableName
+    });
+    const iptSpec = buildIptablesSpec({
+        tcpPorts: spec.tcpPorts,
+        udpPorts: spec.udpPorts,
+        qnum: spec.qnum,
+        fwmark: spec.fwmark,
+        chainName
+    });
+    const quotedNfqArgs = spec.args.map(shQuote).join(" ");
+
+    return `#!/bin/sh
+set -u
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+SRC_BIN_DIR=${shQuote(sourceBinDir)}
+DOMAINS_SRC=${shQuote(domainsPath)}
+RUN_FILE=${shQuote(runFile)}
+DEAD_FILE=${shQuote(deadFile)}
+GUARD_PID_FILE=${shQuote(guardPidFile)}
+OUT_LOG=${shQuote(outLog)}
+ERR_LOG=${shQuote(errLog)}
+NFT_TABLE=${shQuote(tableName)}
+IPT_CHAIN=${shQuote(iptSpec.chainName)}
+IPT_RAW_CHAIN="${iptSpec.chainName}_RAW"
+IPT_IN_CHAIN="${iptSpec.chainName}_IN"
+NFQ_QNUM=${shQuote(String(iptSpec.qnum))}
+NFQ_MARK=${shQuote(iptSpec.fwmark)}
+TCP_PORTS=${shQuote(iptSpec.tcpMultiport)}
+UDP_PORTS=${shQuote(iptSpec.udpMultiport)}
+
+FW_MODE=""
+WORK=""
+NFQ_PID=""
+
+write_dead() {
+    printf '%s\\n' "$1" > "$DEAD_FILE" 2>/dev/null || true
+    chmod 0644 "$DEAD_FILE" 2>/dev/null || true
+}
+
+apply_ipt_family() {
+    IPT="$1"
+    IS_V6="$2"
+    "$IPT" -t raw -D OUTPUT -j "$IPT_RAW_CHAIN" 2>/dev/null || true
+    "$IPT" -t raw -F "$IPT_RAW_CHAIN" 2>/dev/null || true
+    "$IPT" -t raw -X "$IPT_RAW_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -D POSTROUTING -j "$IPT_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -D OUTPUT -j "$IPT_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -F "$IPT_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -X "$IPT_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -D PREROUTING -j "$IPT_IN_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -F "$IPT_IN_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -X "$IPT_IN_CHAIN" 2>/dev/null || true
+
+    # NOTRACK raw-injected fwmark packets so conntrack/NAT won't drop fake seq/ack/ts packets
+    if "$IPT" -t raw -N "$IPT_RAW_CHAIN" 2>/dev/null; then
+        "$IPT" -t raw -A "$IPT_RAW_CHAIN" -m mark --mark "$NFQ_MARK/$NFQ_MARK" -j NOTRACK 2>/dev/null || true
+        "$IPT" -t raw -I OUTPUT 1 -j "$IPT_RAW_CHAIN" 2>/dev/null || true
+    fi
+
+    "$IPT" -t mangle -N "$IPT_CHAIN" || return 1
+    "$IPT" -t mangle -A "$IPT_CHAIN" -o lo -j RETURN || return 1
+    "$IPT" -t mangle -A "$IPT_CHAIN" -m mark --mark "$NFQ_MARK/$NFQ_MARK" -j RETURN || return 1
+    "$IPT" -t mangle -N "$IPT_IN_CHAIN" || return 1
+    "$IPT" -t mangle -A "$IPT_IN_CHAIN" -i lo -j RETURN || return 1
+    if [ "$IS_V6" = "1" ]; then
+        for NET in ::1/128 fc00::/7 fe80::/10 ff00::/8; do
+            "$IPT" -t mangle -A "$IPT_CHAIN" -d "$NET" -j RETURN || return 1
+            "$IPT" -t mangle -A "$IPT_IN_CHAIN" -s "$NET" -j RETURN || return 1
+        done
+    else
+        for NET in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4; do
+            "$IPT" -t mangle -A "$IPT_CHAIN" -d "$NET" -j RETURN || return 1
+            "$IPT" -t mangle -A "$IPT_IN_CHAIN" -s "$NET" -j RETURN || return 1
+        done
+    fi
+    if [ -n "$TCP_PORTS" ]; then
+        if ! "$IPT" -t mangle -A "$IPT_CHAIN" -p tcp -m multiport --dports "$TCP_PORTS" -m connbytes --connbytes 1:12 --connbytes-dir original --connbytes-mode packets -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass 2>/dev/null; then
+            "$IPT" -t mangle -A "$IPT_CHAIN" -p tcp -m multiport --dports "$TCP_PORTS" -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass || return 1
+        fi
+        "$IPT" -t mangle -A "$IPT_CHAIN" -p tcp -m multiport --dports "$TCP_PORTS" --tcp-flags FIN,RST FIN -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass 2>/dev/null || true
+        "$IPT" -t mangle -A "$IPT_CHAIN" -p tcp -m multiport --dports "$TCP_PORTS" --tcp-flags RST RST -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass 2>/dev/null || true
+        "$IPT" -t mangle -A "$IPT_IN_CHAIN" -p tcp -m multiport --sports "$TCP_PORTS" -m connbytes --connbytes 1:6 --connbytes-dir reply --connbytes-mode packets -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass 2>/dev/null || true
+        "$IPT" -t mangle -A "$IPT_IN_CHAIN" -p tcp -m multiport --sports "$TCP_PORTS" --tcp-flags SYN,ACK SYN,ACK -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass 2>/dev/null || true
+        "$IPT" -t mangle -A "$IPT_IN_CHAIN" -p tcp -m multiport --sports "$TCP_PORTS" --tcp-flags FIN FIN -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass 2>/dev/null || true
+        "$IPT" -t mangle -A "$IPT_IN_CHAIN" -p tcp -m multiport --sports "$TCP_PORTS" --tcp-flags RST RST -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass 2>/dev/null || true
+    fi
+    if [ -n "$UDP_PORTS" ]; then
+        if ! "$IPT" -t mangle -A "$IPT_CHAIN" -p udp -m multiport --dports "$UDP_PORTS" -m connbytes --connbytes 1:16 --connbytes-dir original --connbytes-mode packets -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass 2>/dev/null; then
+            "$IPT" -t mangle -A "$IPT_CHAIN" -p udp -m multiport --dports "$UDP_PORTS" -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass || return 1
+        fi
+        "$IPT" -t mangle -A "$IPT_IN_CHAIN" -p udp -m multiport --sports "$UDP_PORTS" -m connbytes --connbytes 1:6 --connbytes-dir reply --connbytes-mode packets -j NFQUEUE --queue-num "$NFQ_QNUM" --queue-bypass 2>/dev/null || true
+    fi
+    "$IPT" -t mangle -I POSTROUTING 1 -j "$IPT_CHAIN" || return 1
+    "$IPT" -t mangle -I PREROUTING 1 -j "$IPT_IN_CHAIN" || return 1
+    return 0
+}
+
+remove_ipt_family() {
+    IPT="$1"
+    command -v "$IPT" >/dev/null 2>&1 || return 0
+    "$IPT" -t raw -D OUTPUT -j "$IPT_RAW_CHAIN" 2>/dev/null || true
+    "$IPT" -t raw -F "$IPT_RAW_CHAIN" 2>/dev/null || true
+    "$IPT" -t raw -X "$IPT_RAW_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -D POSTROUTING -j "$IPT_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -D OUTPUT -j "$IPT_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -F "$IPT_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -X "$IPT_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -D PREROUTING -j "$IPT_IN_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -F "$IPT_IN_CHAIN" 2>/dev/null || true
+    "$IPT" -t mangle -X "$IPT_IN_CHAIN" 2>/dev/null || true
+}
+
+cleanup() {
+    if [ -n "$NFQ_PID" ] && kill -0 "$NFQ_PID" 2>/dev/null; then
+        kill "$NFQ_PID" 2>/dev/null || true
+        i=0
+        while [ "$i" -lt 8 ] && kill -0 "$NFQ_PID" 2>/dev/null; do
+            sleep 0.15 2>/dev/null || sleep 1
+            i=$((i + 1))
+        done
+        kill -9 "$NFQ_PID" 2>/dev/null || true
+    fi
+    if [ "$FW_MODE" = "nft" ]; then
+        nft delete table inet "$NFT_TABLE" 2>/dev/null || true
+    elif [ "$FW_MODE" = "iptables" ]; then
+        remove_ipt_family iptables
+        remove_ipt_family ip6tables
+    fi
+    if [ -n "$WORK" ] && [ -d "$WORK" ]; then
+        rm -rf "$WORK" 2>/dev/null || true
+    fi
+    if [ -n "$GUARD_PID_FILE" ]; then
+        rm -f "$GUARD_PID_FILE" 2>/dev/null || true
+    fi
+}
+
+trap cleanup EXIT INT TERM HUP
+
+if [ -n "$GUARD_PID_FILE" ]; then
+    printf '%s\\n' "$$" > "$GUARD_PID_FILE" 2>/dev/null || true
+    chmod 0644 "$GUARD_PID_FILE" 2>/dev/null || true
+fi
+
+rm -f "$DEAD_FILE" "$OUT_LOG" "$ERR_LOG" 2>/dev/null || true
+: > "$OUT_LOG" 2>/dev/null || true
+: > "$ERR_LOG" 2>/dev/null || true
+chmod 0644 "$OUT_LOG" "$ERR_LOG" 2>/dev/null || true
+
+# Stop any stale instance before installing rules
+pkill -x nfqws2 2>/dev/null || true
+sleep 0.25 2>/dev/null || sleep 1
+
+# Stage into root-owned ASCII runtime directory (prevents TOCTOU & non-ASCII path issues)
+BASE_RUN="/run"
+[ -d "$BASE_RUN" ] && [ -w "$BASE_RUN" ] || BASE_RUN="/tmp"
+WORK="$(mktemp -d "$BASE_RUN/woulddiscord.XXXXXX")" || {
+    write_dead "GUARD_ERR:mktemp failed"
+    exit 1
+}
+chmod 0700 "$WORK"
+
+if [ ! -f "$SRC_BIN_DIR/nfqws2" ]; then
+    write_dead "GUARD_ERR:nfqws2 binary missing"
+    exit 1
+fi
+cp -f "$SRC_BIN_DIR/nfqws2" "$WORK/nfqws2" || { write_dead "GUARD_ERR:copy nfqws2 failed"; exit 1; }
+chmod 0755 "$WORK/nfqws2"
+cp -f "$SRC_BIN_DIR"/*.bin "$WORK/" 2>/dev/null || true
+mkdir -p "$WORK/lua"
+cp -f "$SRC_BIN_DIR/lua/"*.lua "$WORK/lua/" || { write_dead "GUARD_ERR:copy lua failed"; exit 1; }
+if [ -f "$DOMAINS_SRC" ]; then
+    cp -f "$DOMAINS_SRC" "$WORK/discord-domains.txt" || { write_dead "GUARD_ERR:copy domains failed"; exit 1; }
+fi
+
+# Apply nftables (preferred) or fall back to iptables/ip6tables
+if command -v nft >/dev/null 2>&1; then
+    nft delete table inet "$NFT_TABLE" 2>/dev/null || true
+    if nft -f - <<'WD_NFT_EOF' 2>>"$ERR_LOG"
+${nftRules}WD_NFT_EOF
+    then
+        FW_MODE="nft"
+    else
+        nft delete table inet "$NFT_TABLE" 2>/dev/null || true
+    fi
+fi
+
+if [ -z "$FW_MODE" ] && command -v iptables >/dev/null 2>&1; then
+    if apply_ipt_family iptables 0 2>>"$ERR_LOG"; then
+        FW_MODE="iptables"
+        if command -v ip6tables >/dev/null 2>&1; then
+            apply_ipt_family ip6tables 1 2>/dev/null || true
+        fi
+    else
+        remove_ipt_family iptables
+    fi
+fi
+
+if [ -z "$FW_MODE" ]; then
+    write_dead "GUARD_ERR:neither nftables nor iptables NFQUEUE could be configured"
+    exit 1
+fi
+
+cd "$WORK" || { write_dead "GUARD_ERR:cd workdir failed"; exit 1; }
+EXEDIR="$WORK" "$WORK/nfqws2" ${quotedNfqArgs} >"$OUT_LOG" 2>>"$ERR_LOG" &
+NFQ_PID=$!
+
+while [ -f "$RUN_FILE" ] && kill -0 "$NFQ_PID" 2>/dev/null; do
+    sleep 0.35 2>/dev/null || sleep 1
+done
+
+if ! kill -0 "$NFQ_PID" 2>/dev/null; then
+    wait "$NFQ_PID" 2>/dev/null
+    EXIT_CODE=$?
+    NFQ_PID=""
+    write_dead "EXIT:$EXIT_CODE"
+    exit "$EXIT_CODE"
+fi
+exit 0
+`;
+}
+
+function commandExists(cmd) {
+    return new Promise((resolve) => {
+        const proc = spawn("sh", ["-c", `command -v ${shQuote(cmd)} >/dev/null 2>&1`], {
+            stdio: "ignore"
+        });
+        proc.on("error", () => resolve(false));
+        proc.on("exit", (code) => resolve(code === 0));
+    });
+}
+
+export async function detectLinuxFirewallBackend() {
+    if (process.platform !== "linux") return null;
+    if (await commandExists("nft")) return "nftables";
+    if (await commandExists("iptables")) return "iptables";
+    return null;
+}
+
+export async function detectLinuxElevator() {
+    if (process.platform !== "linux") return null;
+    if (typeof process.getuid === "function" && process.getuid() === 0) return "root";
+    if (await commandExists("pkexec")) return "pkexec";
+    if (await commandExists("sudo")) return "sudo";
+    return null;
+}
+
+function isProcessCommAliveViaProc(targetName) {
+    try {
+        for (const entry of fs.readdirSync("/proc")) {
+            if (!/^\d+$/.test(entry)) continue;
+            try {
+                const comm = fs.readFileSync(`/proc/${entry}/comm`, "utf8").trim();
+                if (comm === targetName) return true;
+            } catch {
+                // process exited or unreadable
+            }
+        }
+    } catch {
+        // /proc unavailable
+    }
+    return false;
+}
+
+export function isNfqwsAlive() {
+    return new Promise((resolve) => {
+        if (process.platform !== "linux") return resolve(false);
+        const proc = spawn("pgrep", ["-x", "nfqws2"], { stdio: "ignore" });
+        proc.on("exit", (code) => resolve(code === 0));
+        proc.on("error", () => resolve(isProcessCommAliveViaProc("nfqws2")));
+    });
+}
+
+function readLogs(errLog, outLog) {
+    const parts = [];
+    for (const file of [errLog, outLog]) {
+        try {
+            if (fs.existsSync(file)) {
+                const txt = fs.readFileSync(file, "utf8").trim();
+                if (txt) parts.push(txt);
+            }
+        } catch {
+            // ignore
+        }
+    }
+    return parts.join(" | ");
+}
+
+async function waitForNfqwsAlive(timeoutMs, deadFile, errLog, outLog) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (fs.existsSync(deadFile)) {
+            const codeText = fs.readFileSync(deadFile, "utf8").trim();
+            const logs = readLogs(errLog, outLog);
+            throw new Error(`nfqws2 завершился сразу (${codeText})${logs ? ": " + logs : ""}`);
+        }
+        if (await isNfqwsAlive()) {
+            await new Promise((r) => setTimeout(r, 600));
+            if (fs.existsSync(deadFile)) {
+                const codeText = fs.readFileSync(deadFile, "utf8").trim();
+                const logs = readLogs(errLog, outLog);
+                throw new Error(`nfqws2 упал при запуске (${codeText})${logs ? ": " + logs : ""}`);
+            }
+            if (await isNfqwsAlive()) {
+                return true;
+            }
+        }
+        await new Promise((r) => setTimeout(r, 250));
+    }
+    return false;
+}
+
+/**
+ * Starts the Linux nfqws2 + nftables/iptables DPI desync engine via pkexec (or sudo/root).
+ * Mirrors startZapretWatcher() on Windows with zero-password stop via runFile removal.
+ */
+export async function startLinuxNfqwsWatcher({
+    binDir,
+    workDir,
+    domainsPath,
+    strategyId,
+    onLog
+}) {
+    const strategy = getZapretStrategy(strategyId);
+    const nfqwsSpec = buildNfqws2Args(strategy.id);
+
+    fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(workDir, 0o700); } catch {}
+
+    const runFile = path.join(workDir, "nfqws.run");
+    const deadFile = path.join(workDir, "nfqws.dead");
+    const guardPidFile = path.join(workDir, "nfqws-guard.pid");
+    const outLog = path.join(workDir, "nfqws.out.log");
+    const errLog = path.join(workDir, "nfqws.err.log");
+    const guardPath = path.join(workDir, "nfqws-guard.sh");
+
+    for (const f of [deadFile, guardPidFile, outLog, errLog]) {
+        try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch {}
+    }
+    fs.writeFileSync(runFile, String(Date.now()), { encoding: "utf8", mode: 0o644 });
+
+    const script = buildLinuxGuardScript({
+        strategyId: strategy.id,
+        sourceBinDir: binDir,
+        domainsPath,
+        runFile,
+        deadFile,
+        guardPidFile,
+        outLog,
+        errLog,
+        qnum: nfqwsSpec.qnum,
+        fwmark: nfqwsSpec.fwmark
+    });
+    fs.writeFileSync(guardPath, script, { encoding: "utf8", mode: 0o700 });
+
+    const elevator = await detectLinuxElevator();
+    if (!elevator) {
+        throw new Error("Не найден pkexec или sudo для настройки nftables/iptables");
+    }
+    const fwBackend = await detectLinuxFirewallBackend();
+    if (!fwBackend) {
+        throw new Error("Не найден nft (nftables) или iptables — установи пакет nftables");
+    }
+
+    onLog?.(`Запуск обхода голоса на Linux (${strategy.name}, nfqws2 + ${fwBackend})...`);
+
+    const detachCmd = `if command -v setsid >/dev/null 2>&1; then setsid /bin/sh ${shQuote(guardPath)} </dev/null >/dev/null 2>&1 & else nohup /bin/sh ${shQuote(guardPath)} </dev/null >/dev/null 2>&1 & fi`;
+    const launchCmd = elevator === "root"
+        ? { cmd: "/bin/sh", args: ["-c", detachCmd] }
+        : elevator === "pkexec"
+            ? { cmd: "pkexec", args: ["/bin/sh", "-c", detachCmd] }
+            : { cmd: "sudo", args: ["-n", "/bin/sh", "-c", detachCmd] };
+
+    await new Promise((resolve, reject) => {
+        let settled = false;
+        const done = (fn, val) => {
+            if (settled) return;
+            settled = true;
+            fn(val);
+        };
+        const proc = spawn(launchCmd.cmd, launchCmd.args, { stdio: ["ignore", "pipe", "pipe"] });
+        let stderr = "";
+        proc.stderr.on("data", (d) => (stderr += d.toString()));
+        proc.once("error", (err) => done(reject, err));
+        proc.once("exit", (code) => {
+            if (code === 0) done(resolve);
+            else {
+                const rawErr = stderr.trim();
+                const hint = elevator === "pkexec"
+                    ? "Отменён запрос прав pkexec или не запущен polkit-агент (на Hyprland/Sway/i3 запустите polkit-kde-agent/lxpolkit)"
+                    : elevator === "sudo"
+                        ? "Требуется pkexec или passwordless sudo для запуска nfqws2"
+                        : `Код завершения: ${code}`;
+                done(reject, new Error(rawErr ? `${rawErr} (${hint})` : hint));
+            }
+        });
+    });
+
+    const alive = await waitForNfqwsAlive(5000, deadFile, errLog, outLog);
+    if (!alive) {
+        const logs = readLogs(errLog, outLog);
+        throw new Error(`nfqws2 не запустился${logs ? ": " + logs : " (проверь права pkexec/nftables и модуль ядра nfnetlink_queue)"}`);
+    }
+
+    return {
+        mode: "zapret",
+        engine: "nfqws2",
+        firewall: fwBackend,
+        strategyId: strategy.id,
+        managesTcp: nfqwsSpec.managesTcp,
+        async stop() {
+            try {
+                if (fs.existsSync(runFile)) fs.unlinkSync(runFile);
+            } catch {
+                // ignore
+            }
+            const deadline = Date.now() + 4500;
+            while (Date.now() < deadline && ((await isNfqwsAlive()) || fs.existsSync(guardPidFile))) {
+                await new Promise((r) => setTimeout(r, 150));
+            }
+            await new Promise((r) => setTimeout(r, 150));
+        }
+    };
+}

@@ -236,10 +236,11 @@
       var stratOpts = (voiceStatus.strategies || []).map(function (st) {
         return '<option value="' + escHtml(st.id) + '"' + (voiceStatus.strategyId === st.id ? ' selected' : '') + '>' + escHtml(st.name) + '</option>';
       }).join('');
+      var engineLabel = voiceStatus.engineLabel || 'Flowseal winws2';
       var statusText = voiceStatus.starting
         ? 'Запускается...'
         : voiceStatus.active
-          ? 'Активен (Flowseal winws2)'
+          ? 'Активен (' + engineLabel + ')'
           : voiceStatus.lastError
             ? 'Ошибка: ' + voiceStatus.lastError
             : 'Выключен (только чат)';
@@ -1114,7 +1115,7 @@
         } catch (err) {
           if (stateEl) {
             stateEl.style.color = '#f08080';
-            stateEl.textContent = 'Ошибка: ' + (err && err.message ? err.message : 'отмена UAC');
+            stateEl.textContent = 'Ошибка: ' + (err && err.message ? err.message : (voiceStatus && voiceStatus.elevateHint) || 'отмена прав доступа');
           }
         }
       });
@@ -1131,14 +1132,14 @@
             if (stateEl) stateEl.textContent = 'Выключаю...';
             await window.WouldDiscord.disableVoice();
           } else {
-            if (stateEl) stateEl.textContent = 'Запуск winws2...';
+            if (stateEl) stateEl.textContent = 'Запуск ' + ((voiceStatus && voiceStatus.engineName) || 'winws2') + '...';
             await window.WouldDiscord.enableVoice(stratSel ? stratSel.value : undefined);
           }
           refreshView();
         } catch (err) {
           if (stateEl) {
             stateEl.style.color = '#f08080';
-            stateEl.textContent = 'Ошибка: ' + (err && err.message ? err.message : 'отмена UAC');
+            stateEl.textContent = 'Ошибка: ' + (err && err.message ? err.message : (voiceStatus && voiceStatus.elevateHint) || 'отмена прав доступа');
           }
           voiceBtn.disabled = false;
         }

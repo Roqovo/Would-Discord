@@ -39,12 +39,17 @@ const PROFILE_STYLE_FILE = path.join(APP_DATA_DIR, "profile-style.json");
 const MAX_MESSAGE_LOG_BYTES = 2 * 1024 * 1024;
 const MAX_PROFILE_STYLE_BYTES = 256 * 1024;
 
+const VOICE_ENGINE_NAME = process.platform === "linux" ? "nfqws2" : "winws2";
+const VOICE_ENGINE_LABEL = process.platform === "linux" ? "nfqws2 + nftables/iptables" : "Flowseal winws2";
+const VOICE_ELEVATE_HINT = process.platform === "linux" ? "отмена pkexec" : "отмена UAC";
+
 function resolveAppIconPath(iconId) {
     const clean = APP_ICON_DEFS.some((x) => x.id === iconId) ? iconId : "would-red";
     const pngPath = path.join(ICONS_DIR, `${clean}.png`);
     if (fs.existsSync(pngPath)) return pngPath;
-    const icoPath = path.join(ROOT, "assets", "icon.ico");
-    return fs.existsSync(icoPath) ? icoPath : null;
+    const fallbackName = process.platform === "win32" ? "icon.ico" : "icon.png";
+    const fallbackPath = path.join(ROOT, "assets", fallbackName);
+    return fs.existsSync(fallbackPath) ? fallbackPath : null;
 }
 
 let mainWindow = null;
@@ -411,7 +416,7 @@ async function publishBadgesToGitHub(registryObj, ghToken) {
     }
 }
 
-// Enable DoH in Chromium network stack according to user settings
+// Enable DoH (and PipeWire WebRTC screen capture on Linux Wayland) in Chromium network stack
 const DOH_TEMPLATES = {
     cloudflare: "https://1.1.1.1/dns-query{?dns}",
     google: "https://8.8.8.8/dns-query{?dns}",
@@ -419,10 +424,17 @@ const DOH_TEMPLATES = {
 };
 const initialDohProvider = loadUserSettings().dohProvider || "cloudflare";
 setDohProvider(initialDohProvider);
+const chromiumFeatures = [];
 if (initialDohProvider !== "off") {
+    chromiumFeatures.push("DnsOverHttps");
     const template = DOH_TEMPLATES[initialDohProvider] || DOH_TEMPLATES.cloudflare;
-    app.commandLine.appendSwitch("enable-features", "DnsOverHttps");
     app.commandLine.appendSwitch("dns-over-https-templates", template);
+}
+if (process.platform === "linux") {
+    chromiumFeatures.push("WebRTCPipeWireCapturer");
+}
+if (chromiumFeatures.length > 0) {
+    app.commandLine.appendSwitch("enable-features", chromiumFeatures.join(","));
 }
 
 const PLUGIN_LOAD_PRIORITY = ["profileStyle", "messageLogger", "modSettings", "mobileLayout", "pluginManager"];
@@ -645,8 +657,8 @@ async function createMainWindow() {
             if (!String(url || "").startsWith("https://discord.com")) return;
             console.error("[Would Discord] Load failed:", code, desc, url);
             const hint = voiceStarting
-                ? "Запускаю системный обход (winws2)... После запуска подключусь автоматически."
-                : `Ошибка ${code}${desc ? ` (${desc})` : ""}. Проверьте интернет/обход (winws2). Повтор через 3.5 с...`;
+                ? `Запускаю системный обход (${VOICE_ENGINE_NAME})... После запуска подключусь автоматически.`
+                : `Ошибка ${code}${desc ? ` (${desc})` : ""}. Проверьте интернет/обход (${VOICE_ENGINE_NAME}). Повтор через 3.5 с...`;
             showStatusPage("Подключение к Discord...", hint);
             scheduleDiscordRetry(3500);
         });
@@ -654,7 +666,7 @@ async function createMainWindow() {
         if (userSettings.voiceBypassEnabled) {
             await showStatusPage(
                 "Запуск обхода Would Discord...",
-                "Поднимаю движок голоса и TCP (winws2), затем автоматически открою Discord."
+                `Поднимаю движок голоса и TCP (${VOICE_ENGINE_NAME}), затем автоматически открою Discord.`
             );
         } else {
             mainWindow.loadURL("https://discord.com/app").catch(() => {});
@@ -737,6 +749,10 @@ async function getVoiceStatus() {
         enabledOnBoot: Boolean(settings.voiceBypassEnabled),
         installed: Boolean(findZapretBinDir()),
         strategyId: strategy.id,
+        engineName: VOICE_ENGINE_NAME,
+        engineLabel: VOICE_ENGINE_LABEL,
+        elevateHint: VOICE_ELEVATE_HINT,
+        platformOs: process.platform,
         dohProvider: getDohProvider(),
         tlsSplitMode: proxyServer?.getTlsSplitMode?.() || settings.tlsSplitMode || "sni_record",
         strategies: ZAPRET_STRATEGIES.map((s) => ({ id: s.id, name: s.name }))
