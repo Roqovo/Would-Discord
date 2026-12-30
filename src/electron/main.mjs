@@ -150,7 +150,7 @@ function sanitizeUserStyleRecord(raw) {
         if (FORBIDDEN_KEYS.has(k)) continue;
         if (typeof v === "string") {
             out[k] = v.slice(0, 512);
-        } else if (typeof v === "boolean" || typeof v === "number") {
+        } else if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) {
             out[k] = v;
         }
     }
@@ -258,6 +258,33 @@ async function resolveSafePublicHttpsUrl(rawUrl) {
     }
 }
 
+async function readResponseTextBounded(res, maxBytes) {
+    const contentLen = Number(res.headers.get("content-length") || 0);
+    if (contentLen > maxBytes) {
+        try { await res.body?.cancel(); } catch {}
+        return null;
+    }
+    const chunks = [];
+    let received = 0;
+    if (res.body && typeof res.body.getReader === "function") {
+        const reader = res.body.getReader();
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const chunk = Buffer.from(value);
+            received += chunk.length;
+            if (received > maxBytes) {
+                try { await reader.cancel(); } catch {}
+                return null;
+            }
+            chunks.push(chunk);
+        }
+        return Buffer.concat(chunks, received).toString("utf8");
+    }
+    const text = await res.text();
+    return Buffer.byteLength(text, "utf8") <= maxBytes ? text : null;
+}
+
 async function refreshRemoteBadgeRegistry() {
     const current = getLocalBadgeRegistry();
     const safeUrl = await resolveSafePublicHttpsUrl(current.remoteUrl);
@@ -273,10 +300,8 @@ async function refreshRemoteBadgeRegistry() {
             signal: controller.signal
         });
         if (!res.ok) return current;
-        const contentLen = Number(res.headers.get("content-length") || 0);
-        if (contentLen > MAX_REMOTE_REGISTRY_BYTES) return current;
-        const text = await res.text();
-        if (Buffer.byteLength(text, "utf8") > MAX_REMOTE_REGISTRY_BYTES) return current;
+        const text = await readResponseTextBounded(res, MAX_REMOTE_REGISTRY_BYTES);
+        if (!text) return current;
         const remote = sanitizeBadgeRegistry(JSON.parse(text));
         if (remote.badges.length > 0 || Object.keys(remote.userStyles).length > 0) {
             writeFileAtomicSync(REMOTE_BADGES_CACHE_FILE, JSON.stringify(remote, null, 2));
@@ -581,7 +606,7 @@ async function createMainWindow() {
         }
     });
 
-    mainWindow.webContents.on("did-finish-load", () => {
+    mainWindow.webContents.on("did-finish-load", async () => {
         const loadedUrl = mainWindow.webContents.getURL();
         if (isTrustedDiscordUrl(loadedUrl)) {
             if (retryLoadTimer) {
@@ -590,11 +615,11 @@ async function createMainWindow() {
             }
             const css = readEnabledThemesCss();
             if (css) {
-                mainWindow.webContents.insertCSS(css).catch(() => {});
+                await mainWindow.webContents.insertCSS(css).catch(() => {});
             }
             const js = readEnabledPluginsJs();
             if (js) {
-                mainWindow.webContents.executeJavaScript(js, true).catch((err) => {
+                await mainWindow.webContents.executeJavaScript(js, true).catch((err) => {
                     console.error("[Would Discord] Plugin inject error:", err?.message || err);
                 });
             }
@@ -764,7 +789,11 @@ handleTrusted("would:check-update", async () => {
         if (!res.ok) {
             return { ok: false, currentVersion, error: `GitHub HTTP ${res.status}` };
         }
-        const json = await res.json();
+        const rawJson = await readResponseTextBounded(res, 256 * 1024);
+        if (!rawJson) {
+            return { ok: false, currentVersion, error: "Ответ слишком большой" };
+        }
+        const json = JSON.parse(rawJson);
         const latestTag = typeof json?.tag_name === "string" ? json.tag_name.trim().slice(0, 32) : "";
         const htmlUrl = parseExternalHttpUrl(json?.html_url, false) || "https://github.com/Roqovo/Would-Discord/releases";
         if (!latestTag) {

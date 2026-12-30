@@ -5,7 +5,7 @@
    2) Сохраняет компактный снимок удалённых сообщений и возвращает их в чат после
       перезагрузки/переключения канала (LOAD_MESSAGES_SUCCESS).
    3) Перехватывает MESSAGE_UPDATE: сохраняет историю правок («Было» -> «Стало»).
-   4) Все данные хранятся СТРОГО локально в localStorage["wd.messageLogger"]. */
+   4) Все данные хранятся СТРОГО локально на диске (%LOCALAPPDATA%\\WouldDiscord\\message-logger.json) через доверенный IPC. */
 (function () {
   'use strict';
 
@@ -38,6 +38,7 @@
   var running = false;
   var markerChangedByUser = false;
   var enabledChangedByUser = false;
+  var clearedByUser = false;
   var listeners = new Set();
 
   var msgCache = new Map();       // messageId -> { channelId, authorName, content, raw }
@@ -144,15 +145,12 @@
       bot: false
     };
     var cleanAtts = sanitizeAttachments(msg.attachments);
-    var attNote = '';
-    if (!rawText.trim() && Array.isArray(msg.attachments) && msg.attachments.length) {
-      attNote = '[вложение: ' + msg.attachments.length + ']';
-    }
+    var snapshotText = rawText.trim() ? rawText : extractContent(msg);
     return {
       id: mid,
       channel_id: cid,
       type: 0,
-      content: rawText || attNote,
+      content: snapshotText,
       timestamp: ts,
       edited_timestamp: null,
       tts: false,
@@ -253,7 +251,7 @@
       if (wd && typeof wd.getMessageLog === 'function') {
         var hadLocal = state.deleted.length > 0 || state.edits.length > 0;
         Promise.resolve(wd.getMessageLog()).then(function (diskRaw) {
-          if (!diskRaw || !running) return;
+          if (!diskRaw || !running || clearedByUser) return;
           applyLoadedState(diskRaw, hadLocal);
         }).catch(function () {});
       }
@@ -875,7 +873,7 @@
     getEdits: function () { return state.edits.slice(); },
     removeDeleted: function (messageId) {
       var mid = String(messageId || '').trim();
-      if (!mid) return false;
+      if (!SNOWFLAKE_RE.test(mid)) return false;
       var before = state.deleted.length;
       state.deleted = state.deleted.filter(function (r) { return r && r.messageId !== mid; });
       var changed = state.deleted.length !== before || deletedIdSet.has(mid);
@@ -892,7 +890,7 @@
     removeEdit: function (messageId, editedAtMs) {
       var mid = String(messageId || '').trim();
       var ts = Number(editedAtMs);
-      if (!mid) return false;
+      if (!SNOWFLAKE_RE.test(mid)) return false;
       var before = state.edits.length;
       var removedOne = false;
       state.edits = state.edits.filter(function (r) {
@@ -923,6 +921,7 @@
       return true;
     },
     clearAll: function () {
+      clearedByUser = true;
       deletedIdSet.clear();
       latestEditById.clear();
       state.deletedIds = [];

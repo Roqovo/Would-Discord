@@ -296,7 +296,11 @@ async function testMessageLogger() {
     fakeDispatcher.dispatch({ type: "MESSAGE_DELETE", channelId: "100000000000000001", id: "200000000000000020" });
     fakeDispatcher.dispatch({ type: "MESSAGE_DELETE", channelId: "100000000000000001", id: "200000000000000021" });
     assert.equal(ml2.getDeleted().find((r) => r.messageId === "200000000000000020").content, "[стикер: WaveCat]");
+    assert.equal(ml2.getDeleted().find((r) => r.messageId === "200000000000000020").raw.content, "[стикер: WaveCat]", "Reinjected sticker snapshot must preserve sticker label");
     assert.equal(ml2.getDeleted().find((r) => r.messageId === "200000000000000021").content, "[эмбед: Release Note]");
+    assert.equal(ml2.getDeleted().find((r) => r.messageId === "200000000000000021").raw.content, "[эмбед: Release Note]", "Reinjected embed snapshot must preserve embed title");
+    assert.equal(ml2.removeDeleted("not-a-snowflake"), false, "removeDeleted must reject non-snowflake selector input");
+    assert.equal(ml2.removeEdit("bad'selector", 0), false, "removeEdit must reject non-snowflake selector input");
 
     ml2.setIgnoredChannels("100000000000000099, invalid");
     assert.deepEqual(ml2.getIgnoredChannels(), ["100000000000000099"]);
