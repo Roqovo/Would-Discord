@@ -249,6 +249,12 @@ async function runTests() {
     assert.equal(isPrivateOrReservedIp("::1"), true);
     assert.equal(isPrivateOrReservedIp("::ffff:127.0.0.1"), true);
     assert.equal(isPrivateOrReservedIp("::ffff:7f00:1"), true);
+    assert.equal(isPrivateOrReservedIp("::7f00:1"), true);
+    assert.equal(isPrivateOrReservedIp("64:ff9b::7f00:1"), true);
+    assert.equal(isPrivateOrReservedIp("64:ff9b::a9fe:a9fe"), true);
+    assert.equal(isPrivateOrReservedIp("2002:7f00:0001::"), true);
+    assert.equal(isPrivateOrReservedIp("2002:c0a8:0101::"), true);
+    assert.equal(isPrivateOrReservedIp("64:ff9b::101:101"), false);
     assert.equal(isPrivateOrReservedIp("fe80::1"), true);
     assert.equal(isPrivateOrReservedIp("1.1.1.1"), false);
     assert.equal(isPrivateOrReservedIp("162.159.136.232"), false);

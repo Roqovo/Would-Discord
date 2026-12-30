@@ -75,12 +75,27 @@ export function isPrivateOrReservedIp(rawIp) {
     const isAllZero = hextets.slice(0, 7).every((x) => x === 0);
     if (isAllZero && (hextets[7] === 0 || hextets[7] === 1)) return true; // :: and ::1
 
-    // ::ffff:0:0/96 (IPv4-mapped IPv6 in pure hex form)
+    // ::ffff:0:0/96 (IPv4-mapped IPv6) and ::/96 (deprecated IPv4-compatible IPv6)
     if (
         hextets[0] === 0 && hextets[1] === 0 && hextets[2] === 0 &&
-        hextets[3] === 0 && hextets[4] === 0 && hextets[5] === 0xffff
+        hextets[3] === 0 && hextets[4] === 0 && (hextets[5] === 0xffff || hextets[5] === 0)
     ) {
         const ipv4 = `${hextets[6] >> 8}.${hextets[6] & 0xff}.${hextets[7] >> 8}.${hextets[7] & 0xff}`;
+        return isPrivateOrReservedIpv4(ipv4);
+    }
+
+    // 64:ff9b::/96 (NAT64 well-known prefix wrapping an IPv4 address)
+    if (
+        hextets[0] === 0x0064 && hextets[1] === 0xff9b &&
+        hextets[2] === 0 && hextets[3] === 0 && hextets[4] === 0 && hextets[5] === 0
+    ) {
+        const ipv4 = `${hextets[6] >> 8}.${hextets[6] & 0xff}.${hextets[7] >> 8}.${hextets[7] & 0xff}`;
+        return isPrivateOrReservedIpv4(ipv4);
+    }
+
+    // 2002::/16 (6to4 prefix encoding an IPv4 address in hextets 1..2)
+    if (hextets[0] === 0x2002) {
+        const ipv4 = `${hextets[1] >> 8}.${hextets[1] & 0xff}.${hextets[2] >> 8}.${hextets[2] & 0xff}`;
         return isPrivateOrReservedIpv4(ipv4);
     }
 

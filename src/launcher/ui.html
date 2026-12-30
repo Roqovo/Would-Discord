@@ -6,15 +6,15 @@
 <title>Would Discord — Без VPN</title>
 <style>
   :root {
-    --bg: #111513;
-    --surface: #181e1b;
-    --surface-2: #202824;
-    --border: rgba(255, 255, 255, 0.08);
-    --text: #eef3f0;
-    --muted: #98a69e;
-    --accent: #8dd1b0;
-    --accent-text: #0b2017;
-    --danger: #f08080;
+    --bg: #141218;
+    --surface: #1d1920;
+    --surface-2: #262129;
+    --border: rgba(255, 255, 255, 0.09);
+    --text: #f5ecee;
+    --muted: #b8a9ac;
+    --accent: #f23044;
+    --accent-text: #ffffff;
+    --danger: #ff7b89;
     --warn: #f4c974;
     --ok: #8dd1b0;
   }
@@ -36,8 +36,8 @@
   .brand { display: flex; align-items: center; gap: 12px; }
   .logo {
     width: 38px; height: 38px; border-radius: 12px;
-    background: linear-gradient(135deg, var(--accent), #5865f2);
-    display: grid; place-items: center; font-weight: 800; color: #0c1310;
+    background: linear-gradient(135deg, #ff475a, #c81d33);
+    display: grid; place-items: center; font-weight: 800; color: #ffffff;
   }
   h1 { margin: 0; font-size: 18px; }
   .sub { font-size: 12px; color: var(--muted); }
@@ -65,7 +65,8 @@
     background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
     border-radius: 10px; padding: 9px 13px; font-size: 13px; font-weight: 600; cursor: pointer;
   }
-  .btn:hover { border-color: rgba(141, 209, 176, 0.45); }
+  .btn:hover { border-color: rgba(242, 48, 68, 0.5); }
+  .btn:disabled { opacity: 0.55; cursor: wait; }
   label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
   select {
     background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
@@ -184,6 +185,9 @@
       stratSel.appendChild(opt);
     }
     stratSel.value = state.settings.zapretStrategy;
+    if (!stratSel.value && state.strategies.length) {
+      stratSel.value = state.strategies[0].id;
+    }
 
     document.getElementById("discordStatus").textContent = state.discord
       ? `${state.discord.channel} (${state.discord.appDir})`
@@ -227,7 +231,9 @@
     document.getElementById(id).addEventListener("change", saveSettings);
   }
 
-  document.getElementById("probeBtn").addEventListener("click", async () => {
+  const probeBtn = document.getElementById("probeBtn");
+  probeBtn.addEventListener("click", async () => {
+    probeBtn.disabled = true;
     appendLog("Запускаю диагностику через встроенный TLS+DoH движок...");
     try {
       const data = await api("/api/probe", { method: "POST" });
@@ -238,39 +244,61 @@
       }
     } catch (e) {
       appendLog("Ошибка диагностики: " + e.message);
+    } finally {
+      probeBtn.disabled = false;
     }
   });
 
-  document.getElementById("launchBtn").addEventListener("click", async () => {
-    await saveSettings();
+  const launchBtn = document.getElementById("launchBtn");
+  launchBtn.addEventListener("click", async () => {
+    launchBtn.disabled = true;
     try {
+      await saveSettings();
       await api("/api/launch", { method: "POST" });
       await refreshState();
     } catch (e) {
       appendLog("Ошибка запуска: " + e.message);
+    } finally {
+      launchBtn.disabled = false;
     }
   });
 
-  document.getElementById("stopBtn").addEventListener("click", async () => {
-    await api("/api/stop", { method: "POST" });
-    await refreshState();
+  const stopBtn = document.getElementById("stopBtn");
+  stopBtn.addEventListener("click", async () => {
+    stopBtn.disabled = true;
+    try {
+      await api("/api/stop", { method: "POST" });
+      await refreshState();
+    } catch (e) {
+      appendLog("Ошибка остановки: " + e.message);
+    } finally {
+      stopBtn.disabled = false;
+    }
   });
 
-  document.getElementById("installZapretBtn").addEventListener("click", async () => {
+  const installZapretBtn = document.getElementById("installZapretBtn");
+  installZapretBtn.addEventListener("click", async () => {
+    installZapretBtn.disabled = true;
     try {
       await api("/api/install-zapret", { method: "POST" });
       await refreshState();
     } catch (e) {
       appendLog("Ошибка установки движка: " + e.message);
+    } finally {
+      installZapretBtn.disabled = false;
     }
   });
 
-  document.getElementById("installDiscordBtn").addEventListener("click", async () => {
+  const installDiscordBtn = document.getElementById("installDiscordBtn");
+  installDiscordBtn.addEventListener("click", async () => {
+    installDiscordBtn.disabled = true;
     try {
       await api("/api/install-discord", { method: "POST" });
       await refreshState();
     } catch (e) {
       appendLog("Ошибка установки Discord: " + e.message);
+    } finally {
+      installDiscordBtn.disabled = false;
     }
   });
 
