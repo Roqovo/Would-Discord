@@ -59,7 +59,7 @@ export const DEFAULT_BADGES: CustomBadge[] = [
     {
         id: "owner",
         users: [],
-        colour: "8DD1B0",
+        colour: "F23044",
         title: "Would Discord",
         text: "Creator of Would Discord",
         text_ru: "Создатель Would Discord",
@@ -87,11 +87,11 @@ export const THEME_PRESETS: Record<
     { label: string; accent: string; background: string; strength: number; amoled: boolean }
 > = {
     default: { label: "Discord Default", accent: "#5865F2", background: "#313338", strength: 0, amoled: false },
-    material3: { label: "Material 3 Expressive", accent: "#8DD1B0", background: "#141816", strength: 35, amoled: false },
+    material3: { label: "Material 3 Expressive", accent: "#F23044", background: "#141218", strength: 35, amoled: false },
     liquid_glass: { label: "Liquid Glass", accent: "#64B5F6", background: "#0F141A", strength: 45, amoled: false },
     fluent: { label: "Windows 11 Fluent", accent: "#60CDFF", background: "#202020", strength: 25, amoled: false },
     vice_city: { label: "Vice City", accent: "#FF6FA5", background: "#1A0F1F", strength: 55, amoled: false },
-    amoled: { label: "AMOLED Pure Black", accent: "#8DD1B0", background: "#000000", strength: 100, amoled: true }
+    amoled: { label: "AMOLED Pure Black", accent: "#F23044", background: "#000000", strength: 100, amoled: true }
 };
 
 export const NICK_FONT_CSS: Record<string, { label: string; fontFamily: string }> = {

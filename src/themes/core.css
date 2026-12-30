@@ -73,6 +73,11 @@ html[data-wd-theme] {
 html[data-wd-theme] ::selection {
   background: color-mix(in srgb, var(--wd-accent) 45%, transparent);
 }
+html[data-wd-theme] [class*="messageContent_"] a,
+html[data-wd-theme] [class*="markup_"] a,
+html[data-wd-theme] a[href]:not([class*="link_"]):not([class*="button_"]):not([class*="lookFilled_"]) {
+  color: color-mix(in srgb, var(--wd-accent) 78%, white);
+}
 
 /* единые скругления */
 html[data-wd-theme] [class*="channelTextArea_"] { border-radius: var(--wd-radius-md); }

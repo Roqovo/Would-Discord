@@ -71,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,7 +100,9 @@ import com.discord.utilities.uri.UriHandler
 import com.discord.utilities.user.UserUtils.displayName
 import com.discord.widgets.settings.SettingsNavigation
 import com.discord.widgets.settings.WidgetSettingsPlugins
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class WidgetWouldSettings : AppFragment() {
@@ -451,16 +454,16 @@ private fun ProfileNitroSection(
     LaunchedEffect(profile.bannerUrl) {
         bannerBitmap = if (profile.bannerUrl.isNotBlank()) {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    val safeUrl = WouldSecurity.validatePublicHttpsUrl(profile.bannerUrl) ?: return@runCatching null
+                try {
+                    val safeUrl = WouldSecurity.validatePublicHttpsUrl(profile.bannerUrl) ?: return@withContext null
                     val conn = (safeUrl.openConnection() as java.net.HttpURLConnection).apply {
                         instanceFollowRedirects = false
                         connectTimeout = 4000
                         readTimeout = 4000
                     }
                     try {
-                        if (conn.responseCode != 200) return@runCatching null
-                        if (conn.contentLengthLong > WouldSecurity.MAX_BANNER_IMAGE_BYTES) return@runCatching null
+                        if (conn.responseCode != 200) return@withContext null
+                        if (conn.contentLengthLong > WouldSecurity.MAX_BANNER_IMAGE_BYTES) return@withContext null
                         conn.inputStream.use { input ->
                             val buf = ByteArray(8192)
                             val out = java.io.ByteArrayOutputStream()
@@ -469,7 +472,7 @@ private fun ProfileNitroSection(
                                 val r = input.read(buf)
                                 if (r <= 0) break
                                 total += r
-                                if (total > WouldSecurity.MAX_BANNER_IMAGE_BYTES) return@runCatching null
+                                if (total > WouldSecurity.MAX_BANNER_IMAGE_BYTES) return@withContext null
                                 out.write(buf, 0, r)
                             }
                             BitmapFactory.decodeByteArray(out.toByteArray(), 0, out.size())
@@ -477,7 +480,11 @@ private fun ProfileNitroSection(
                     } finally {
                         conn.disconnect()
                     }
-                }.getOrNull()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             }
         } else null
     }
@@ -603,7 +610,10 @@ private fun ProfileNitroSection(
 
             HorizontalDivider(color = WouldColors.OutlineSubtle)
             Text("Форма аватара", fontSize = 13.sp, color = WouldColors.TextMuted, fontWeight = FontWeight.Medium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 AvatarShape.entries.forEach { shape ->
                     FilterChip(
                         selected = profile.avatarShape == shape,
@@ -739,6 +749,8 @@ private fun ProfileNitroSection(
 @Composable
 private fun BadgesSection(state: WouldSettingsState, myId: Long?) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var refreshingBadges by remember { mutableStateOf(false) }
     val myBadges = remember(state.badges, state.installMeta, state.profile.hideVeteran, myId) {
         if (myId != null) WouldPreferences.badgesForUser(myId, isMe = true) else emptyList()
     }
@@ -816,23 +828,30 @@ private fun BadgesSection(state: WouldSettingsState, myId: Long?) {
                 }
             }
             FilledTonalButton(
+                enabled = !refreshingBadges,
                 onClick = {
-                    Thread {
-                        val updated = WouldPreferences.refreshRemoteBadges(ctx)
-                        (ctx as? android.app.Activity)?.runOnUiThread {
+                    if (refreshingBadges) return@FilledTonalButton
+                    refreshingBadges = true
+                    scope.launch {
+                        try {
+                            val updated = withContext(Dispatchers.IO) {
+                                WouldPreferences.refreshRemoteBadges(ctx.applicationContext)
+                            }
                             Toast.makeText(
                                 ctx,
                                 if (updated) "Реестр значков обновлён" else "Используется локальный badges.json",
                                 Toast.LENGTH_SHORT,
                             ).show()
+                        } finally {
+                            refreshingBadges = false
                         }
-                    }.start()
+                    }
                 },
                 shape = RoundedCornerShape(50),
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Синхронизировать с badges.json")
+                Text(if (refreshingBadges) "Обновление..." else "Синхронизировать с badges.json")
             }
         }
     }
@@ -849,11 +868,27 @@ private fun PluginsSection(
     onOpenNativePlugins: () -> Unit,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
+    var logSearch by remember { mutableStateOf("") }
     val ctx = LocalContext.current
     val antiDeleteEnabled by WouldDeletedMessages.enabled.collectAsState()
     val deletedMarker by WouldDeletedMessages.marker.collectAsState()
     val deletedLogs by WouldDeletedMessages.logs.collectAsState()
     val editedLogs by WouldDeletedMessages.edits.collectAsState()
+    val searchQuery = remember(logSearch) { logSearch.trim().lowercase() }
+    val filteredDeleted = remember(deletedLogs, searchQuery) {
+        if (searchQuery.isEmpty()) deletedLogs
+        else deletedLogs.filter {
+            it.authorName.lowercase().contains(searchQuery) || it.content.lowercase().contains(searchQuery)
+        }
+    }
+    val filteredEdited = remember(editedLogs, searchQuery) {
+        if (searchQuery.isEmpty()) editedLogs
+        else editedLogs.filter {
+            it.authorName.lowercase().contains(searchQuery) ||
+                it.oldContent.lowercase().contains(searchQuery) ||
+                it.newContent.lowercase().contains(searchQuery)
+        }
+    }
     val fmt = remember { java.text.SimpleDateFormat("HH:mm · dd.MM", java.util.Locale.getDefault()) }
     fun copyText(label: String, text: String) {
         val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
@@ -886,7 +921,9 @@ private fun PluginsSection(
             }
             Text("Знак удалённого сообщения", color = WouldColors.TextMuted, fontSize = 12.sp)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 WouldDeletedMessages.DELETED_MARKERS.forEach { (symbol, label) ->
@@ -916,10 +953,19 @@ private fun PluginsSection(
                     }
                 }
             }
-            if (deletedLogs.isNotEmpty()) {
+            if (deletedLogs.isNotEmpty() || editedLogs.isNotEmpty()) {
+                OutlinedTextField(
+                    value = logSearch,
+                    onValueChange = { logSearch = it },
+                    label = { Text("Поиск по автору или тексту...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (filteredDeleted.isNotEmpty()) {
                 HorizontalDivider(color = WouldColors.OutlineSubtle)
-                Text("Недавние удалённые (нажми, чтобы скопировать)", color = WouldColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                deletedLogs.take(10).forEach { rec ->
+                Text("Недавние удалённые (${filteredDeleted.size}, нажми, чтобы скопировать)", color = WouldColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                filteredDeleted.take(15).forEach { rec ->
                     val textVal = rec.content.ifBlank { "[без текста / вложение]" }
                     Column(
                         modifier = Modifier
@@ -945,10 +991,10 @@ private fun PluginsSection(
                     }
                 }
             }
-            if (editedLogs.isNotEmpty()) {
+            if (filteredEdited.isNotEmpty()) {
                 HorizontalDivider(color = WouldColors.OutlineSubtle)
-                Text("Недавние изменения (нажми, чтобы скопировать)", color = WouldColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                editedLogs.take(10).forEach { rec ->
+                Text("Недавние изменения (${filteredEdited.size}, нажми, чтобы скопировать)", color = WouldColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                filteredEdited.take(15).forEach { rec ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1073,7 +1119,10 @@ private fun PluginsSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Название") }, singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         listOf("replace" to "Замена", "prefix" to "Префикс", "suffix" to "Суффикс").forEach { (id, lbl) ->
                             FilterChip(
                                 selected = ruleType == id,

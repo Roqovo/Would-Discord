@@ -36,9 +36,11 @@ fun WouldExpressiveTheme(
     content: @Composable () -> Unit,
 ) {
     val primary = Color(accentInt)
+    val lum = 0.299f * primary.red + 0.587f * primary.green + 0.114f * primary.blue
+    val onPrimaryColor = if (lum > 0.62f) Color(0xFF141218) else Color.White
     val scheme = darkColorScheme(
         primary = primary,
-        onPrimary = Color.White,
+        onPrimary = onPrimaryColor,
         primaryContainer = WouldColors.RedDeep,
         onPrimaryContainer = Color(0xFFFFDAD9),
         secondary = Color(0xFFFF8A98),

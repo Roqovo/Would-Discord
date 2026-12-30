@@ -22,9 +22,9 @@ export interface NetworkConfig {
 }
 
 export const DOH_TEMPLATES: Record<Exclude<DohProvider, "off">, string> = {
-    cloudflare: "https://cloudflare-dns.com/dns-query{?dns}",
-    google: "https://dns.google/dns-query{?dns}",
-    quad9: "https://dns.quad9.net/dns-query{?dns}"
+    cloudflare: "https://1.1.1.1/dns-query{?dns}",
+    google: "https://8.8.8.8/dns-query{?dns}",
+    quad9: "https://9.9.9.9/dns-query{?dns}"
 };
 
 /**
