@@ -144,6 +144,13 @@ public final class DohResolver {
         }
     }
 
+    public void clearCache() {
+        cache.clear();
+        inFlight.clear();
+        prefs.edit().clear().apply();
+        warmupCoreHosts();
+    }
+
     public boolean isDiscordHost(String host) {
         if (host == null) return false;
         String clean = host.trim().toLowerCase(Locale.ROOT);

@@ -970,13 +970,40 @@ private fun PluginsSection(
                 }
             }
             if (deletedLogs.isNotEmpty() || editedLogs.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = { WouldDeletedMessages.clearAll() },
-                    shape = RoundedCornerShape(50),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Очистить журнал")
+                    FilledTonalButton(
+                        onClick = {
+                            val sb = StringBuilder()
+                            if (deletedLogs.isNotEmpty()) {
+                                sb.appendLine("=== Удалённые сообщения (${deletedLogs.size}) ===")
+                                deletedLogs.forEach { rec ->
+                                    sb.appendLine("[${fmt.format(java.util.Date(rec.deletedAtMs))}] ${rec.authorName}: ${rec.content.ifBlank { "[вложение]" }}")
+                                }
+                            }
+                            if (editedLogs.isNotEmpty()) {
+                                if (sb.isNotEmpty()) sb.appendLine()
+                                sb.appendLine("=== Изменённые сообщения (${editedLogs.size}) ===")
+                                editedLogs.forEach { rec ->
+                                    sb.appendLine("[${fmt.format(java.util.Date(rec.editedAtMs))}] ${rec.authorName}: ${rec.oldContent} -> ${rec.newContent}")
+                                }
+                            }
+                            copyText("Журнал Would Discord", sb.toString())
+                        },
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Text("Скопировать всё")
+                    }
+                    OutlinedButton(
+                        onClick = { WouldDeletedMessages.clearAll() },
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Очистить")
+                    }
                 }
             }
         }

@@ -1,5 +1,6 @@
 package xyz.would.discord
 
+import android.net.VpnService
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -198,6 +199,10 @@ fun WouldBypassMenuCard(
                             mode = WouldNetworkController.BypassMode.VPN
                             WouldNetworkController.setBypassMode(ctx, WouldNetworkController.BypassMode.VPN)
                         }
+                        if (mode == WouldNetworkController.BypassMode.VPN && runCatching { VpnService.prepare(ctx) }.getOrNull() != null) {
+                            autoTuneStatus = "Сначала разрешите VPN-подключение (или выберите режим TLS-Split без VPN)."
+                            return@FilledTonalButton
+                        }
                         autoTuning = true
                         autoTuneStatus = "Запуск автоподбора..."
                         scope.launch {
@@ -277,7 +282,7 @@ fun WouldBypassMenuCard(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = if (res.ok) "● ${res.label}" else "● ${res.label}",
+                                    text = "● ${res.label}",
                                     color = if (res.ok) Color(0xFF57F287) else WouldColors.RedPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -407,7 +412,7 @@ fun WouldBypassMenuCard(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
+                            .clickable(enabled = !autoTuning) {
                                 strategyId = strategy.id
                                 WouldNetworkController.setStrategy(ctx, strategy.id)
                             },
@@ -501,6 +506,17 @@ fun WouldBypassMenuCard(
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Перезапустить обход")
+                }
+
+                androidx.compose.material3.OutlinedButton(
+                    onClick = {
+                        WouldDohDns.clearCache()
+                        android.widget.Toast.makeText(ctx, "DNS-кэш DoH очищен", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Сбросить DNS-кэш (DoH)")
                 }
             }
         }

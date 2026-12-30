@@ -22,6 +22,10 @@ object WouldDohDns : Dns {
         }
     }
 
+    fun clearCache() {
+        resolver?.clearCache()
+    }
+
     override fun lookup(hostname: String): List<InetAddress> {
         if (!WouldNetworkController.isDohEnabled()) {
             return Dns.SYSTEM.lookup(hostname)
