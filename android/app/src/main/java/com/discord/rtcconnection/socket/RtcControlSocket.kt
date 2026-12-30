@@ -329,6 +329,7 @@ internal class RtcControlSocket(
         val factory = sslSocketFactory
         val clientBuilder = OkHttpClient.Builder()
             .dns(xyz.would.discord.WouldDohDns)
+            .retryOnConnectionFailure(true)
             .connectTimeout(15, TimeUnit.SECONDS)
             .pingInterval(25, TimeUnit.SECONDS)
             // The voice socket is long-lived and mostly idle between heartbeats; the default

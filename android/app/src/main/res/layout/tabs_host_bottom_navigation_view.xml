@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:background="?attr/colorTabsBackground" style="@style/UiKit.ViewGroup.LinearLayout">
     <View android:background="?attr/colorTabsDivider" style="@style/UiKit.Divider"/>
-    <LinearLayout android:layout_gravity="center_horizontal" android:id="@+id/tabs_host_bottom_nav_tabs_container" android:background="?attr/colorTabsBackground" android:baselineAligned="false" android:weightSum="5" style="@style/UiKit.ViewGroup.LinearLayout.Horizontal">
+    <LinearLayout android:layout_gravity="center_horizontal" android:id="@+id/tabs_host_bottom_nav_tabs_container" android:background="?attr/colorTabsBackground" android:baselineAligned="false" android:weightSum="5" android:minHeight="58dp" android:paddingTop="4dp" android:paddingBottom="4dp" style="@style/UiKit.ViewGroup.LinearLayout.Horizontal">
         <androidx.constraintlayout.widget.ConstraintLayout android:id="@+id/tabs_host_bottom_nav_home_item" style="@style/TabsHostBottomNavItemWithNotifications">
             <ImageView android:id="@+id/tabs_host_bottom_nav_home_icon" android:src="?attr/ic_tab_home" android:contentDescription="@string/tabs_home_accessibility_label" app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintEnd_toEndOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintTop_toTopOf="parent" style="@style/TabsHostBottomNavIcon"/>
             <TextView android:id="@+id/tabs_host_bottom_nav_home_notifications_badge" app:layout_constraintCircle="@+id/tabs_host_bottom_nav_home_icon" style="@style/TabsHostBottomNavNotificationBadge"/>

@@ -14,6 +14,7 @@ import android.net.LocalSocketAddress;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.os.PowerManager;
 import android.system.Os;
 import android.util.Log;
 
@@ -45,6 +46,8 @@ public final class WouldVpnService extends VpnService {
     private LocalSocket protectBoundSocket;
     private Thread protectThread;
     private Thread startThread;
+    private Thread watchdogThread;
+    private PowerManager.WakeLock wakeLock;
     private File protectSocketFile;
     private volatile boolean started = false;
     private volatile boolean stopRequested = false;
@@ -112,6 +115,7 @@ public final class WouldVpnService extends VpnService {
         started = false;
         isRunning = false;
         isStarting = false;
+        stopWatchdog();
         if (startThread != null && startThread != Thread.currentThread()) {
             startThread.interrupt();
         }
@@ -236,7 +240,7 @@ public final class WouldVpnService extends VpnService {
             String yaml = "misc:\n" +
                 "  task-stack-size: 81920\n" +
                 "  connect-timeout: 5000\n" +
-                "  read-write-timeout: 60000\n" +
+                "  read-write-timeout: 120000\n" +
                 "socks5:\n" +
                 "  mtu: 1500\n" +
                 "  address: 127.0.0.1\n" +
@@ -252,6 +256,8 @@ public final class WouldVpnService extends VpnService {
                 started = true;
                 isRunning = true;
                 isStarting = false;
+                acquireWakeLock();
+                startWatchdog();
             }
             Log.i(TAG, "WouldVpnService tunnel started successfully");
         } catch (Throwable t) {
@@ -363,11 +369,67 @@ public final class WouldVpnService extends VpnService {
         }
     }
 
+    private void acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WouldDiscord:VpnVoice");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire(4 * 60 * 60 * 1000L); // 4h max safety cap
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void startWatchdog() {
+        stopWatchdog();
+        watchdogThread = new Thread(() -> {
+            while (started && !stopRequested && !Thread.currentThread().isInterrupted()) {
+                try {
+                    Thread.sleep(5000L);
+                } catch (InterruptedException e) {
+                    break;
+                }
+                if (!started || stopRequested) break;
+                if (!proxy.isRunning()) {
+                    Log.w(TAG, "ByeDPI stopped unexpectedly; auto-restarting tunnel");
+                    restartTunnel();
+                    break;
+                }
+            }
+        }, "WouldVpnWatchdog");
+        watchdogThread.setDaemon(true);
+        watchdogThread.start();
+    }
+
+    private void stopWatchdog() {
+        Thread wd = watchdogThread;
+        watchdogThread = null;
+        if (wd != null && wd != Thread.currentThread()) {
+            wd.interrupt();
+        }
+    }
+
     private synchronized void stopTunnel() {
         stopRequested = true;
         started = false;
         isRunning = false;
         isStarting = false;
+        stopWatchdog();
+        releaseWakeLock();
         if (startThread != null && startThread != Thread.currentThread()) {
             startThread.interrupt();
         }
