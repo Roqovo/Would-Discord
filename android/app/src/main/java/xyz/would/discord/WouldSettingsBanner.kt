@@ -47,6 +47,7 @@ fun WouldSettingsEntryBanner(
     val state by WouldPreferences.state.collectAsState()
     val isSupporter = myUserId != null && WouldPreferences.isSupporter(myUserId, isMe = true)
     val vpnActive = WouldNetworkController.isVpnActive()
+    val tlsSplitActive = WouldNetworkController.isTlsSplitActive()
     val socksActive = WouldNetworkController.isSocksFallbackActive()
 
     WouldExpressiveTheme(accentInt = state.accentColor) {
@@ -187,6 +188,7 @@ fun WouldSettingsEntryBanner(
                             Text(
                                 text = when {
                                     vpnActive -> "Обход РФ: ByeDPI VPN активен (чат + голос)"
+                                    tlsSplitActive -> "Обход РФ: TLS-Split + DoH активен (без VPN)"
                                     socksActive -> "Обход РФ: локальный SOCKS + DoH"
                                     WouldNetworkController.isDohEnabled() -> "Обход РФ: DoH активен"
                                     else -> "Обход РФ: выключен"

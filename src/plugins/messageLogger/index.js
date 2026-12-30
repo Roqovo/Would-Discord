@@ -91,6 +91,41 @@
     return out;
   }
 
+  function sanitizeSafeHttpsUrl(raw) {
+    var s = typeof raw === 'string' ? raw.trim() : '';
+    if (!s || s.length > 512) return '';
+    try {
+      var u = new URL(s);
+      if (u.protocol === 'https:' && !u.username && !u.password) return u.toString();
+    } catch (e) {}
+    return '';
+  }
+
+  function sanitizeAttachments(list) {
+    if (!Array.isArray(list) || !list.length) return [];
+    var out = [];
+    for (var i = 0; i < list.length && out.length < 6; i++) {
+      var a = list[i];
+      if (!a || typeof a !== 'object') continue;
+      var url = sanitizeSafeHttpsUrl(a.url || a.proxy_url);
+      if (!url) continue;
+      var att = {
+        id: SNOWFLAKE_RE.test(String(a.id || '')) ? String(a.id) : String(i + 1),
+        filename: clampStr(a.filename || 'file', 120) || 'file',
+        size: Number.isFinite(Number(a.size)) && Number(a.size) >= 0 ? Math.min(Number(a.size), 2147483647) : 0,
+        url: url,
+        proxy_url: sanitizeSafeHttpsUrl(a.proxy_url) || url
+      };
+      if (typeof a.content_type === 'string' && a.content_type.length <= 64) {
+        att.content_type = a.content_type;
+      }
+      if (Number.isFinite(Number(a.width)) && Number(a.width) > 0) att.width = Math.min(Number(a.width), 16384);
+      if (Number.isFinite(Number(a.height)) && Number(a.height) > 0) att.height = Math.min(Number(a.height), 16384);
+      out.push(att);
+    }
+    return out;
+  }
+
   function sanitizeRawMessage(msg, fallbackCid) {
     if (!msg || typeof msg !== 'object') return null;
     var mid = String(msg.id || '').trim();
@@ -107,6 +142,7 @@
       avatar: null,
       bot: false
     };
+    var cleanAtts = sanitizeAttachments(msg.attachments);
     var attNote = '';
     if (!rawText.trim() && Array.isArray(msg.attachments) && msg.attachments.length) {
       attNote = '[вложение: ' + msg.attachments.length + ']';
@@ -122,7 +158,7 @@
       mention_everyone: false,
       mentions: [],
       mention_roles: [],
-      attachments: [],
+      attachments: cleanAtts,
       embeds: [],
       pinned: false,
       author: author
@@ -402,7 +438,14 @@
       content: content,
       deletedAtMs: Date.now()
     };
-    if (rawSnap) record.raw = rawSnap;
+    if (rawSnap) {
+      record.raw = rawSnap;
+      if (Array.isArray(rawSnap.attachments) && rawSnap.attachments.length) {
+        record.attachments = rawSnap.attachments.map(function (a) {
+          return { filename: a.filename, url: a.url };
+        });
+      }
+    }
     state.deleted.unshift(record);
     if (state.deleted.length > MAX_LOGS) state.deleted.length = MAX_LOGS;
     var row = findRowByMsgId(finalCid, mid);

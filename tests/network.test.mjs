@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
 import { startAppServer } from "../src/launcher/app.mjs";
-import { isDiscordHost, resolveHost } from "../src/network/doh-resolver.mjs";
+import { getDohProvider, isDiscordHost, resolveHost, setDohProvider } from "../src/network/doh-resolver.mjs";
 import { isPrivateOrReservedIp } from "../src/network/ip-guard.mjs";
 import { probeDiscordConnectivity } from "../src/network/prober.mjs";
 import {
@@ -275,8 +275,19 @@ async function runTests() {
         assert.match(s6, /^HTTP\/1\.1 403 Forbidden/);
         const s7 = await sendRawConnect(secProxy.port, "[::ffff:127.0.0.1]:443");
         assert.match(s7, /^HTTP\/1\.1 403 Forbidden/);
+        // Stress test: 25 concurrent blocked CONNECT requests must all fail cleanly with 403/400
+        const burst = await Promise.all(
+            Array.from({ length: 25 }, (_, i) => sendRawConnect(secProxy.port, i % 2 === 0 ? "127.0.0.1:443" : "64:ff9b::7f00:1"))
+        );
+        assert.ok(burst.every((status) => /^HTTP\/1\.1 (400|403)/.test(status)), "All burst SSRF probes must be rejected");
         assert.equal(splitTlsClientHelloRecord(Buffer.from([0x16, 0x03, 0x01, 0x00, 0x02, 0x01])), null);
-        console.log("[PASS] IP guard and CONNECT proxy SSRF/port validations blocked private targets");
+
+        // Configurable DoH provider switch
+        assert.equal(setDohProvider("quad9"), "quad9");
+        assert.equal(getDohProvider(), "quad9");
+        assert.equal(setDohProvider("invalid_value"), "cloudflare");
+        assert.equal(setDohProvider("cloudflare"), "cloudflare");
+        console.log("[PASS] IP guard, DoH provider switch, burst stress & CONNECT proxy SSRF/port validations passed");
     } finally {
         await secProxy.close();
     }

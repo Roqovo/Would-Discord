@@ -5,11 +5,14 @@ const { contextBridge, ipcRenderer } = require("electron");
  * voice UDP bypass controls, badge registry, and local Owner Panel authentication.
  */
 contextBridge.exposeInMainWorld("WouldDiscord", {
-    version: "0.7.3",
+    version: "0.7.4",
     platform: "desktop",
     getMods: () => ipcRenderer.invoke("would:get-mods"),
     getProxyPort: () => ipcRenderer.invoke("would:get-proxy-port"),
     setTlsSplitMode: (mode) => ipcRenderer.invoke("would:set-tls-split-mode", mode),
+    setDohProvider: (provider) => ipcRenderer.invoke("would:set-doh-provider", provider),
+    probeNetwork: () => ipcRenderer.invoke("would:probe-network"),
+    checkUpdate: () => ipcRenderer.invoke("would:check-update"),
     getVoiceStatus: () => ipcRenderer.invoke("would:get-voice-status"),
     enableVoice: (strategyId) => ipcRenderer.invoke("would:enable-voice", strategyId),
     disableVoice: () => ipcRenderer.invoke("would:disable-voice"),

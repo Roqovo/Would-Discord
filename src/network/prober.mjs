@@ -95,6 +95,10 @@ async function probeTarget(target, proxyPort = null, timeoutMs = 4500) {
             });
             tlsSocket.on("data", (chunk) => {
                 responseHead += chunk.toString("latin1");
+                if (responseHead.length > 4096) {
+                    finish(new Error("HTTP response header too large"));
+                    return;
+                }
                 const lineEnd = responseHead.indexOf("\r\n");
                 if (lineEnd === -1 && responseHead.length < 256) return;
                 const firstLine = (lineEnd === -1 ? responseHead : responseHead.slice(0, lineEnd)).trim();

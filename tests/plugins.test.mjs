@@ -177,7 +177,7 @@ async function testMessageLogger() {
         },
         MutationObserver: class { observe() {} disconnect() {} },
         setTimeout, clearTimeout, setInterval, clearInterval,
-        BigInt, Symbol, Map, Set, Promise, Date, Object, Array, String, Boolean, RegExp, JSON, console
+        BigInt, Symbol, Map, Set, Promise, Date, Object, Array, String, Boolean, RegExp, JSON, Number, URL, console
     };
     sandbox.window = sandbox;
     sandbox.webpackChunkdiscord_app = fakeChunk;
@@ -197,7 +197,11 @@ async function testMessageLogger() {
             channel_id: "100000000000000001",
             content: "привет",
             timestamp: "2026-12-30T10:00:00.000Z",
-            author: { id: "300000000000000003", username: "alice", global_name: "Alice" }
+            author: { id: "300000000000000003", username: "alice", global_name: "Alice" },
+            attachments: [
+                { id: "500000000000000001", filename: "photo.png", size: 1234, url: "https://cdn.discordapp.com/attachments/1/2/photo.png", content_type: "image/png" },
+                { id: "500000000000000002", filename: "evil.html", size: 10, url: "javascript:alert(1)" }
+            ]
         }
     });
     fakeDispatcher.dispatch({
@@ -213,6 +217,9 @@ async function testMessageLogger() {
     assert.equal(storeDeleted.length, 0);
     assert.equal(subDeleted.length, 0);
     assert.equal(rowEl.getAttribute("data-wd-deleted"), "1");
+    const savedAlice = ml.getDeleted().find((r) => r.messageId === "200000000000000002");
+    assert.ok(savedAlice && Array.isArray(savedAlice.attachments) && savedAlice.attachments.length === 1, "Must keep HTTPS attachment and strip javascript: URL");
+    assert.equal(savedAlice.attachments[0].filename, "photo.png");
     ml.setMarker("⚠");
     assert.equal(rowEl.querySelector(".wd-ml-del-badge").textContent, "⚠");
     await new Promise((r) => setTimeout(r, 20));

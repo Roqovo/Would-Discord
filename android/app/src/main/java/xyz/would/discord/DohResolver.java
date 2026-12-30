@@ -33,6 +33,7 @@ public final class DohResolver {
     private static final Pattern IPV4_RE = Pattern.compile("^\\d{1,3}(\\.\\d{1,3}){3}$");
     private static final String PREFS_NAME = "would_doh_cache";
     private static final int MAX_DOH_RESPONSE_BYTES = 64 * 1024;
+    private static final int MAX_CACHE_ENTRIES = 512;
     private static final long DOH_OVERALL_BUDGET_MS = 2200L;
     private static final String[] DOH_URLS = {
         "https://1.1.1.1/dns-query?name=%s&type=A",
@@ -112,8 +113,23 @@ public final class DohResolver {
         }
     }
 
-    private void persistEntry(String host, CacheEntry entry) {
+    private void putBoundedCache(String host, CacheEntry entry) {
+        if (cache.size() >= MAX_CACHE_ENTRIES && !cache.containsKey(host)) {
+            long now = System.currentTimeMillis();
+            cache.entrySet().removeIf(e -> e.getValue().expiresAtMs <= now);
+            if (cache.size() >= MAX_CACHE_ENTRIES) {
+                String victim = cache.keys().hasMoreElements() ? cache.keys().nextElement() : null;
+                if (victim != null) {
+                    cache.remove(victim);
+                    prefs.edit().remove(victim).apply();
+                }
+            }
+        }
         cache.put(host, entry);
+    }
+
+    private void persistEntry(String host, CacheEntry entry) {
+        putBoundedCache(host, entry);
         prefs.edit().putString(host, entry.ip + "|" + entry.expiresAtMs).apply();
     }
 
@@ -214,10 +230,14 @@ public final class DohResolver {
 
         String fallbackIp = trySystemIpv4(clean);
         if (fallbackIp != null) {
-            cache.put(clean, new CacheEntry(fallbackIp, now + 60_000L));
+            putBoundedCache(clean, new CacheEntry(fallbackIp, now + 60_000L));
             return fallbackIp;
         }
-        return InetAddress.getByName(clean).getHostAddress();
+        String lastResort = InetAddress.getByName(clean).getHostAddress();
+        if (isPoisonedIp(lastResort)) {
+            throw new IllegalStateException("Blocked poisoned/reserved DNS response for " + clean);
+        }
+        return lastResort;
     }
 
     private static CacheEntry querySingleDoh(String clean, String template, long now) {

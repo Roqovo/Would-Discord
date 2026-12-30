@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, nativeImage, session, shell } from "electr
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -13,8 +14,9 @@ import {
     writeFileAtomicSync
 } from "../launcher/bootstrap.mjs";
 import { isZapretAlive, startZapretWatcher } from "../launcher/launcher.mjs";
-import { isDiscordHost, resolveHost } from "../network/doh-resolver.mjs";
+import { getDohProvider, isDiscordHost, resolveHost, setDohProvider } from "../network/doh-resolver.mjs";
 import { isPrivateOrReservedIp } from "../network/ip-guard.mjs";
+import { probeDiscordConnectivity } from "../network/prober.mjs";
 import { startTlsSplitProxy } from "../network/tls-split-proxy.mjs";
 import { getZapretStrategy, ZAPRET_STRATEGIES } from "../network/zapret-strategies.mjs";
 
@@ -391,6 +393,7 @@ const DOH_TEMPLATES = {
     quad9: "https://9.9.9.9/dns-query{?dns}"
 };
 const initialDohProvider = loadUserSettings().dohProvider || "cloudflare";
+setDohProvider(initialDohProvider);
 if (initialDohProvider !== "off") {
     const template = DOH_TEMPLATES[initialDohProvider] || DOH_TEMPLATES.cloudflare;
     app.commandLine.appendSwitch("enable-features", "DnsOverHttps");
@@ -491,11 +494,13 @@ function scheduleDiscordRetry(delayMs = 3500) {
 async function createMainWindow() {
     const initialSettings = loadUserSettings();
     const smokeTest = process.argv.includes("--smoke-test");
+    const zapretAlreadyAlive = smokeTest ? await isZapretAlive() : false;
     proxyServer = await startTlsSplitProxy({
         splitAllHttps: false,
+        tlsSplitEnabled: !zapretAlreadyAlive,
         tlsSplitMode: initialSettings.tlsSplitMode === "multi_record" ? "multi_record" : "sni_record"
     });
-    await applySessionProxy(false);
+    await applySessionProxy(zapretAlreadyAlive);
 
     const allowedPermissions = new Set(["media", "mediaKeySystem", "notifications", "clipboard-sanitized-write", "fullscreen"]);
     session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
@@ -685,6 +690,17 @@ async function disableVoiceBypass() {
     return getVoiceStatus();
 }
 
+function compareSemver(a, b) {
+    const pa = String(a || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+        const va = pa[i] || 0;
+        const vb = pb[i] || 0;
+        if (va !== vb) return va > vb ? 1 : -1;
+    }
+    return 0;
+}
+
 async function getVoiceStatus() {
     const settings = loadUserSettings();
     const strategy = getZapretStrategy(settings.zapretStrategy);
@@ -696,6 +712,7 @@ async function getVoiceStatus() {
         enabledOnBoot: Boolean(settings.voiceBypassEnabled),
         installed: Boolean(findZapretBinDir()),
         strategyId: strategy.id,
+        dohProvider: getDohProvider(),
         tlsSplitMode: proxyServer?.getTlsSplitMode?.() || settings.tlsSplitMode || "sni_record",
         strategies: ZAPRET_STRATEGIES.map((s) => ({ id: s.id, name: s.name }))
     };
@@ -708,6 +725,60 @@ handleTrusted("would:set-tls-split-mode", (_ev, mode) => {
     proxyServer?.setTlsSplitMode?.(cleanMode);
     saveUserSettings({ tlsSplitMode: cleanMode });
     return { ok: true, tlsSplitMode: cleanMode };
+});
+handleTrusted("would:set-doh-provider", (_ev, provider) => {
+    const clean = setDohProvider(String(provider || "cloudflare"));
+    saveUserSettings({ dohProvider: clean });
+    return { ok: true, dohProvider: clean };
+});
+handleTrusted("would:probe-network", async () => {
+    const useProxy = Boolean(proxyServer?.port && proxyServer?.isTlsSplitEnabled?.());
+    return probeDiscordConnectivity({
+        proxyPort: useProxy ? proxyServer.port : null,
+        timeoutMs: 4500
+    });
+});
+handleTrusted("would:check-update", async () => {
+    const pkg = readJsonSafe(path.join(ROOT, "package.json"));
+    const currentVersion = String(pkg?.version || app.getVersion() || "0.0.0").replace(/^v/i, "");
+    const releaseUrl = "https://api.github.com/repos/Roqovo/Would-Discord/releases/latest";
+    const safeUrl = await resolveSafePublicHttpsUrl(releaseUrl);
+    if (!safeUrl) {
+        return { ok: false, currentVersion, error: "Не удалось проверить адрес обновлений" };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+        const res = await fetch(safeUrl, {
+            headers: {
+                Accept: "application/vnd.github+json",
+                "User-Agent": "WouldDiscord/1.0"
+            },
+            redirect: "error",
+            signal: controller.signal
+        });
+        if (!res.ok) {
+            return { ok: false, currentVersion, error: `GitHub HTTP ${res.status}` };
+        }
+        const json = await res.json();
+        const latestTag = typeof json?.tag_name === "string" ? json.tag_name.trim().slice(0, 32) : "";
+        const htmlUrl = parseExternalHttpUrl(json?.html_url, false) || "https://github.com/Roqovo/Would-Discord/releases";
+        if (!latestTag) {
+            return { ok: false, currentVersion, error: "Релиз не найден" };
+        }
+        return {
+            ok: true,
+            currentVersion,
+            latestVersion: latestTag.replace(/^v/i, ""),
+            latestTag,
+            hasUpdate: compareSemver(latestTag, currentVersion) > 0,
+            url: htmlUrl
+        };
+    } catch (err) {
+        return { ok: false, currentVersion, error: err?.message || "Сеть недоступна" };
+    } finally {
+        clearTimeout(timer);
+    }
 });
 handleTrusted("would:get-voice-status", async () => getVoiceStatus());
 handleTrusted("would:enable-voice", async (_ev, strategyId) => enableVoiceBypass(strategyId));
@@ -902,6 +973,26 @@ function sanitizeMessageLogAuthor(a) {
     return out;
 }
 
+function sanitizeMessageLogAttachments(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (let i = 0; i < list.length && out.length < 6; i++) {
+        const a = list[i];
+        if (!a || typeof a !== "object" || Array.isArray(a)) continue;
+        const url = parseExternalHttpUrl(a.url || a.proxy_url, false);
+        if (!url || url.length > 512) continue;
+        out.push({
+            id: /^\d{15,22}$/.test(String(a.id || "")) ? String(a.id) : String(i + 1),
+            filename: String(a.filename || "file").trim().slice(0, 120) || "file",
+            size: Number.isFinite(Number(a.size)) && Number(a.size) >= 0 ? Math.min(Number(a.size), 2147483647) : 0,
+            url,
+            proxy_url: parseExternalHttpUrl(a.proxy_url, false) || url,
+            ...(typeof a.content_type === "string" && a.content_type.length <= 64 ? { content_type: a.content_type } : {})
+        });
+    }
+    return out;
+}
+
 function sanitizeMessageLogEntry(rec, kind) {
     if (!rec || typeof rec !== "object" || Array.isArray(rec)) return null;
     const messageId = String(rec.messageId || "").trim();
@@ -916,6 +1007,10 @@ function sanitizeMessageLogEntry(rec, kind) {
             content: String(rec.content || "").slice(0, 500),
             deletedAtMs: Number.isFinite(Number(rec.deletedAtMs)) ? Number(rec.deletedAtMs) : Date.now()
         };
+        const cleanAtts = sanitizeMessageLogAttachments(rec.attachments);
+        if (cleanAtts.length) {
+            out.attachments = cleanAtts.map((a) => ({ filename: a.filename, url: a.url }));
+        }
         if (rec.raw && typeof rec.raw === "object" && !Array.isArray(rec.raw)) {
             const rawCid = String(rec.raw.channel_id || out.channelId || "").trim();
             if (/^\d{15,22}$/.test(rawCid)) {
@@ -930,7 +1025,7 @@ function sanitizeMessageLogEntry(rec, kind) {
                     mention_everyone: false,
                     mentions: [],
                     mention_roles: [],
-                    attachments: [],
+                    attachments: sanitizeMessageLogAttachments(rec.raw.attachments),
                     embeds: [],
                     pinned: false,
                     author: sanitizeMessageLogAuthor(rec.raw.author) || {
@@ -1055,6 +1150,9 @@ handleTrusted("would:open-external", (_ev, rawUrl) => {
 });
 
 const isSmokeTestMode = process.argv.includes("--smoke-test");
+if (isSmokeTestMode) {
+    app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "wd-smoke-")));
+}
 const hasSingleInstanceLock = isSmokeTestMode ? true : app.requestSingleInstanceLock();
 
 if (!hasSingleInstanceLock) {

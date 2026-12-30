@@ -13,8 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Manages built-in Russian DPI/DNS bypass for Would Discord:
- * - [BypassMode.TLS_SPLIT] (default): pure-userspace [WouldTlsSplitProxy] + [WouldDohDns] (exact PC bypass, zero VPN needed)
- * - [BypassMode.VPN]: per-app [WouldVpnService] (ByeDPI + hev-socks5-tunnel) covering TCP + Voice UDP
+ * - [BypassMode.VPN] (default): per-app [WouldVpnService] (ByeDPI + hev-socks5-tunnel) covering TCP + Voice UDP
+ * - [BypassMode.TLS_SPLIT]: pure-userspace [WouldTlsSplitProxy] + [WouldDohDns] (exact PC bypass, zero VPN needed)
  * - [BypassMode.SOCKS]: opt-in in-process [ByeDpiProxy] on 127.0.0.1:1080 via [ClientProxy] (TCP only)
  * - [BypassMode.DOH_ONLY]: [WouldDohDns] only — direct connections
  * - [BypassMode.OFF]: direct system networking
@@ -261,32 +261,37 @@ object WouldNetworkController {
             .followRedirects(false)
             .build()
 
-        return targets.map { (label, host, url) ->
-            val start = System.currentTimeMillis()
-            runCatching {
-                val req = okhttp3.Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "WouldDiscord/1.0")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    val code = resp.code
+        return try {
+            targets.map { (label, host, url) ->
+                val start = System.currentTimeMillis()
+                runCatching {
+                    val req = okhttp3.Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "WouldDiscord/1.0")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        val code = resp.code
+                        ProbeResult(
+                            label = label,
+                            host = host,
+                            ok = code in 100..499,
+                            statusCode = code,
+                            latencyMs = System.currentTimeMillis() - start,
+                        )
+                    }
+                }.getOrElse { err ->
                     ProbeResult(
                         label = label,
                         host = host,
-                        ok = code in 100..499,
-                        statusCode = code,
+                        ok = false,
                         latencyMs = System.currentTimeMillis() - start,
+                        error = err.message ?: err.javaClass.simpleName,
                     )
                 }
-            }.getOrElse { err ->
-                ProbeResult(
-                    label = label,
-                    host = host,
-                    ok = false,
-                    latencyMs = System.currentTimeMillis() - start,
-                    error = err.message ?: err.javaClass.simpleName,
-                )
             }
+        } finally {
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
         }
     }
 

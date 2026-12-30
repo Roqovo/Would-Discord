@@ -7,18 +7,53 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DOMAINS_PATH = path.join(__dirname, "discord-domains.txt");
 
-const DOH_ENDPOINTS = [
-    {
+const DOH_PROVIDERS = {
+    cloudflare: {
         name: "Cloudflare IP",
         buildUrl: (host) => `https://1.1.1.1/dns-query?name=${encodeURIComponent(host)}&type=A`,
         headers: { accept: "application/dns-json" }
     },
-    {
+    google: {
         name: "Google IP",
         buildUrl: (host) => `https://8.8.8.8/resolve?name=${encodeURIComponent(host)}&type=A`,
         headers: { accept: "application/json" }
+    },
+    quad9: {
+        name: "Quad9 IP",
+        buildUrl: (host) => `https://9.9.9.9:5053/dns-query?name=${encodeURIComponent(host)}&type=A`,
+        headers: { accept: "application/dns-json" }
     }
-];
+};
+
+let activeDohProvider = "cloudflare";
+
+/**
+ * Configures the preferred DoH provider ("cloudflare" | "google" | "quad9" | "off").
+ * Clears cached records when the provider changes.
+ * @param {string} provider
+ */
+export function setDohProvider(provider) {
+    const clean = ["cloudflare", "google", "quad9", "off"].includes(provider) ? provider : "cloudflare";
+    if (clean !== activeDohProvider) {
+        activeDohProvider = clean;
+        cache.clear();
+    }
+    return activeDohProvider;
+}
+
+export function getDohProvider() {
+    return activeDohProvider;
+}
+
+function getOrderedDohEndpoints() {
+    if (activeDohProvider === "off") return [];
+    const ordered = [];
+    if (DOH_PROVIDERS[activeDohProvider]) ordered.push(DOH_PROVIDERS[activeDohProvider]);
+    for (const key of ["cloudflare", "google", "quad9"]) {
+        if (key !== activeDohProvider) ordered.push(DOH_PROVIDERS[key]);
+    }
+    return ordered;
+}
 
 const cache = new Map();
 const inFlight = new Map();
@@ -89,7 +124,7 @@ export async function resolveHost(hostname, timeoutMs = 3500) {
     }
 
     const promise = (async () => {
-        for (const endpoint of DOH_ENDPOINTS) {
+        for (const endpoint of getOrderedDohEndpoints()) {
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), timeoutMs);
             try {

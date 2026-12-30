@@ -52,6 +52,14 @@
   var inlinePanel = null;
   var observer = null;
   var colorTimer = null;
+  var mlUnsub = null;
+
+  function clearMlUnsub() {
+    if (typeof mlUnsub === 'function') {
+      try { mlUnsub(); } catch (e) {}
+      mlUnsub = null;
+    }
+  }
 
   var CSS = [
     '.wd-ms-nav-block{margin:4px 0 10px 0;padding:0 4px 10px 4px;border-bottom:1px solid rgba(255,255,255,.08)}',
@@ -121,6 +129,7 @@
   function currentTheme() { return document.documentElement.dataset.wdTheme || 'off'; }
 
   function closeModal() {
+    clearMlUnsub();
     if (colorTimer) { clearTimeout(colorTimer); colorTimer = null; }
     if (modalEl) {
       modalEl.remove();
@@ -129,6 +138,7 @@
   }
 
   function closeInlineSettings() {
+    clearMlUnsub();
     if (colorTimer) { clearTimeout(colorTimer); colorTimer = null; }
     if (inlineWrap) {
       inlineWrap.remove();
@@ -217,20 +227,29 @@
       var statusColor = voiceStatus.active ? '#ff6b7a' : voiceStatus.lastError ? '#f08080' : '#f4c974';
 
       var curTlsMode = voiceStatus.tlsSplitMode === 'multi_record' ? 'multi_record' : 'sni_record';
+      var curDoh = voiceStatus.dohProvider || 'cloudflare';
       voiceSecHtml =
         '<div class="wd-ms-sec" data-wd-sec="voice">' +
-          '<h3>Голосовые каналы (без VPN)</h3>' +
+          '<h3>Голосовые каналы и сеть (без VPN)</h3>' +
           '<div class="wd-ms-row"><span>Статус обхода UDP</span><strong id="wdVoiceState" style="color:' + statusColor + '">' + escHtml(statusText) + '</strong></div>' +
           '<div class="wd-ms-row"><span>Стратегия</span><select id="wdVoiceStrat">' + stratOpts + '</select></div>' +
+          '<div class="wd-ms-row"><span>DNS-over-HTTPS (DoH)</span><select id="wdDohSel">' +
+            '<option value="cloudflare"' + (curDoh === 'cloudflare' ? ' selected' : '') + '>Cloudflare (1.1.1.1)</option>' +
+            '<option value="google"' + (curDoh === 'google' ? ' selected' : '') + '>Google (8.8.8.8)</option>' +
+            '<option value="quad9"' + (curDoh === 'quad9' ? ' selected' : '') + '>Quad9 (9.9.9.9)</option>' +
+            '<option value="off"' + (curDoh === 'off' ? ' selected' : '') + '>Системный DNS</option>' +
+          '</select></div>' +
           '<div class="wd-ms-row"><span>Фрагментация TLS (чат)</span><select id="wdTlsModeSel">' +
             '<option value="sni_record"' + (curTlsMode === 'sni_record' ? ' selected' : '') + '>SNI Record Split (быстрый, 2 мс)</option>' +
             '<option value="multi_record"' + (curTlsMode === 'multi_record' ? ' selected' : '') + '>Multi-Record Split (~96 байт, альтернативный)</option>' +
           '</select></div>' +
-          '<div class="wd-ms-row" style="justify-content:flex-end;gap:8px;margin-top:10px">' +
+          '<div class="wd-ms-row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+            '<button id="wdProbeNetBtn" type="button" class="wd-ms-btn wd-ms-btn-sec">Проверить связь</button>' +
             (voiceStatus.active
               ? '<button id="wdVoiceToggleBtn" class="wd-ms-btn wd-ms-btn-sec">Выключить голос</button>'
               : '<button id="wdVoiceToggleBtn" class="wd-ms-btn wd-ms-btn-pri">Включить голос (1 клик)</button>') +
           '</div>' +
+          '<div id="wdProbeNetOut" style="font-size:11px;color:var(--text-muted,#b8a9ac);margin-top:6px"></div>' +
         '</div>';
     }
 
@@ -323,12 +342,20 @@
     var deletedListHtml = mlDeleted.length
       ? mlDeleted.slice(0, 50).map(function (r) {
           var searchTxt = (String(r.authorName || '') + ' ' + String(r.content || '')).toLowerCase();
+          var attHtml = Array.isArray(r.attachments) && r.attachments.length
+            ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:2px">' + r.attachments.map(function (att) {
+                var safeAttUrl = att && typeof att.url === 'string' && /^https:\/\//i.test(att.url) ? att.url : '';
+                if (!safeAttUrl) return '';
+                return '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-open-url="' + escHtml(safeAttUrl) + '" style="padding:2px 7px;font-size:10px;color:#ffd54a">📎 ' + escHtml(att.filename || 'файл') + '</button>';
+              }).join('') + '</div>'
+            : '';
           return '<div class="wd-ms-item" data-wd-log-item="1" data-wd-log-q="' + escHtml(searchTxt) + '" style="flex-direction:column;align-items:flex-start;gap:4px">' +
             '<div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px">' +
               '<span style="font-size:11px;color:#ff8a95"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.deletedAtMs)) + '</span>' +
               '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-copy-text="' + escHtml(r.content || '') + '" style="padding:2px 8px;font-size:10px">Копировать</button>' +
             '</div>' +
             '<div style="font-size:12px;word-break:break-word;white-space:pre-wrap">' + escHtml(r.content || '[пусто]') + '</div>' +
+            attHtml +
           '</div>';
         }).join('')
       : '<div style="font-size:12px;color:var(--text-muted,#b8a9ac)">Удалённых сообщений пока нет.</div>';
@@ -406,6 +433,11 @@
         '<h3>Оформление и иконка</h3>' +
         '<div class="wd-ms-row"><span>Тема интерфейса</span><select id="wdThemeSel">' + themeOptions + '</select></div>' +
         '<div class="wd-ms-row"><span>Акцентный цвет</span><div class="wd-swatches">' + accentSwatchesHtml + '<input id="wdAccentColor" type="color" value="' + escHtml(curAccent || '#f23044') + '" title="Свой цвет"></div></div>' +
+        '<div class="wd-ms-row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">' +
+          '<button id="wdCfgExportBtn" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Экспорт стиля JSON</button>' +
+          '<label class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" style="cursor:pointer">Импорт стиля<input id="wdCfgImportFile" type="file" accept=".json" style="display:none"></label>' +
+          '<span id="wdCfgMsg" style="font-size:11px;color:#8dd1b0"></span>' +
+        '</div>' +
         appIconsHtml +
       '</div>' +
       '<div class="wd-ms-sec" data-wd-sec="profile">' +
@@ -447,7 +479,10 @@
         '<div class="wd-ms-list">' + pluginsListHtml + '</div>' +
       '</div>' +
       '<div class="wd-ms-foot">' +
-        '<span>' + (wd && wd.version ? 'v' + escHtml(wd.version) + ' · ' : '') + (proxyPort ? 'TLS+DoH порт ' + proxyPort : (wd && wd.platform === 'android' ? 'Android Мод' : 'Хоткей: Ctrl+Shift+M')) + '</span>' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+          '<span>' + (wd && wd.version ? 'v' + escHtml(wd.version) + ' · ' : '') + (proxyPort ? 'TLS+DoH порт ' + proxyPort : (wd && wd.platform === 'android' ? 'Android Мод' : 'Хоткей: Ctrl+Shift+M')) + '</span>' +
+          (wd && typeof wd.checkUpdate === 'function' ? '<button id="wdCheckUpdBtn" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" style="padding:3px 8px;font-size:11px">Обновления</button><span id="wdUpdMsg" style="font-size:11px"></span>' : '') +
+        '</div>' +
         '<div style="display:flex;gap:8px;align-items:center">' +
           ownerBtnHtml +
           '<button id="wdResetBtn" type="button" class="wd-ms-btn wd-ms-btn-sec">Сбросить</button>' +
@@ -555,9 +590,128 @@
       refreshView();
     });
 
-    box.querySelectorAll('select:not(#wdVoiceStrat):not(#wdTlsModeSel):not(#wdMsgLogMarker), input[type=checkbox]:not(#wdMsgLogEn)').forEach(function (el) {
+    box.querySelectorAll('select:not(#wdVoiceStrat):not(#wdTlsModeSel):not(#wdDohSel):not(#wdMsgLogMarker), input[type=checkbox]:not(#wdMsgLogEn)').forEach(function (el) {
       el.addEventListener('change', applyChanges);
     });
+    var dohSel = box.querySelector('#wdDohSel');
+    if (dohSel && wd && typeof wd.setDohProvider === 'function') {
+      dohSel.addEventListener('change', function () {
+        var out = box.querySelector('#wdProbeNetOut');
+        wd.setDohProvider(dohSel.value).then(function () {
+          if (out) out.textContent = 'DoH обновлён: ' + dohSel.value + ' (для Chromium DoH применится после перезапуска).';
+        }).catch(function () {});
+      });
+    }
+    var probeNetBtn = box.querySelector('#wdProbeNetBtn');
+    if (probeNetBtn && wd && typeof wd.probeNetwork === 'function') {
+      probeNetBtn.addEventListener('click', async function () {
+        var out = box.querySelector('#wdProbeNetOut');
+        probeNetBtn.disabled = true;
+        if (out) out.textContent = 'Проверяю API, Gateway и CDN...';
+        try {
+          var res = await wd.probeNetwork();
+          if (out && res && Array.isArray(res.results)) {
+            out.innerHTML = res.results.map(function (r) {
+              var col = r.ok ? '#8dd1b0' : '#ff8a95';
+              var lbl = r.ok ? (r.latencyMs + ' мс') : ('ошибка' + (r.error ? ': ' + r.error : ''));
+              return '<span style="margin-right:10px;color:' + col + '">● ' + escHtml(r.label) + ': ' + escHtml(lbl) + '</span>';
+            }).join('');
+          }
+        } catch (err) {
+          if (out) out.textContent = 'Ошибка проверки: ' + (err && err.message ? err.message : 'сеть');
+        } finally {
+          probeNetBtn.disabled = false;
+        }
+      });
+    }
+    var checkUpdBtn = box.querySelector('#wdCheckUpdBtn');
+    if (checkUpdBtn && wd && typeof wd.checkUpdate === 'function') {
+      checkUpdBtn.addEventListener('click', async function () {
+        var msgEl = box.querySelector('#wdUpdMsg');
+        checkUpdBtn.disabled = true;
+        if (msgEl) { msgEl.style.color = '#b8a9ac'; msgEl.textContent = 'Проверка...'; }
+        try {
+          var info = await wd.checkUpdate();
+          if (!msgEl) return;
+          if (!info || !info.ok) {
+            msgEl.style.color = '#f4c974';
+            msgEl.textContent = 'Не удалось проверить';
+          } else if (info.hasUpdate) {
+            msgEl.style.color = '#8dd1b0';
+            msgEl.innerHTML = 'Доступна <button type="button" class="wd-ms-btn wd-ms-btn-pri wd-ms-btn-sm" data-wd-open-url="' + escHtml(info.url || '') + '" style="padding:2px 7px;font-size:10px;margin-left:4px">' + escHtml(info.latestTag) + '</button>';
+            var openBtn = msgEl.querySelector('[data-wd-open-url]');
+            if (openBtn) {
+              openBtn.addEventListener('click', function () {
+                var u = openBtn.getAttribute('data-wd-open-url') || '';
+                if (/^https:\/\//i.test(u) && wd && typeof wd.openExternal === 'function') wd.openExternal(u);
+              });
+            }
+          } else {
+            msgEl.style.color = '#8dd1b0';
+            msgEl.textContent = 'Актуально (v' + info.currentVersion + ')';
+          }
+        } catch (e) {
+          if (msgEl) { msgEl.style.color = '#f4c974'; msgEl.textContent = 'Ошибка проверки'; }
+        } finally {
+          checkUpdBtn.disabled = false;
+        }
+      });
+    }
+    var cfgExportBtn = box.querySelector('#wdCfgExportBtn');
+    if (cfgExportBtn) {
+      cfgExportBtn.addEventListener('click', function () {
+        var p = getPS();
+        if (!p) return;
+        try {
+          var dump = p.getConfig();
+          var blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
+          var url = URL.createObjectURL(blob);
+          var link = document.createElement('a');
+          link.href = url;
+          link.download = 'would-discord-style.json';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+          var msg = box.querySelector('#wdCfgMsg');
+          if (msg) { msg.style.color = '#8dd1b0'; msg.textContent = 'Стиль экспортирован!'; }
+        } catch (e) {}
+      });
+    }
+    var cfgImportFile = box.querySelector('#wdCfgImportFile');
+    if (cfgImportFile) {
+      cfgImportFile.addEventListener('change', function () {
+        var f = cfgImportFile.files && cfgImportFile.files[0];
+        var msg = box.querySelector('#wdCfgMsg');
+        if (!f) return;
+        if (f.size > 128 * 1024) {
+          if (msg) { msg.style.color = '#ff8a95'; msg.textContent = 'Файл слишком большой (макс. 128 КБ).'; }
+          cfgImportFile.value = '';
+          return;
+        }
+        var reader = new FileReader();
+        reader.onload = function () {
+          try {
+            var parsed = JSON.parse(String(reader.result || 'null'));
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              throw new Error('Некорректный JSON');
+            }
+            var p = getPS();
+            if (!p) return;
+            var safePatch = {};
+            ['enabled', 'showRegDate', 'theme', 'accentColor', 'users', 'everyone'].forEach(function (k) {
+              if (Object.prototype.hasOwnProperty.call(parsed, k)) safePatch[k] = parsed[k];
+            });
+            p.setConfig(safePatch);
+            if (typeof safePatch.theme === 'string') p.setTheme(safePatch.theme);
+            refreshView();
+          } catch (err) {
+            if (msg) { msg.style.color = '#ff8a95'; msg.textContent = 'Ошибка импорта JSON'; }
+          }
+        };
+        reader.readAsText(f);
+      });
+    }
     var msgLogMarkerSel = box.querySelector('#wdMsgLogMarker');
     if (msgLogMarkerSel && ml && typeof ml.setMarker === 'function') {
       msgLogMarkerSel.addEventListener('change', function () {
@@ -625,6 +779,36 @@
         } catch (e) {}
       });
     });
+    box.querySelectorAll('[data-wd-open-url]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var url = btn.getAttribute('data-wd-open-url') || '';
+        if (!/^https:\/\//i.test(url)) return;
+        if (wd && typeof wd.openExternal === 'function') wd.openExternal(url);
+        else window.open(url, '_blank', 'noopener,noreferrer');
+      });
+    });
+    clearMlUnsub();
+    if (ml && typeof ml.onChange === 'function') {
+      mlUnsub = ml.onChange(function () {
+        var statusEl = box.querySelector('#wdMsgLogStatus');
+        var delCnt = box.querySelector('#wdMsgLogDelCount');
+        var editCnt = box.querySelector('#wdMsgLogEditCount');
+        var hookedNow = typeof ml.isHooked === 'function' && ml.isHooked();
+        var st = typeof ml.getStatus === 'function' ? ml.getStatus() : null;
+        if (statusEl) {
+          statusEl.style.color = hookedNow ? '#8dd1b0' : '#f4c974';
+          statusEl.textContent = hookedNow
+            ? ('Перехват активен' + (st && st.mode ? ' (' + st.mode + ')' : '') + ' · удалённые остаются в чате')
+            : 'Ожидание подключения к Discord...';
+        }
+        if (delCnt && typeof ml.getDeleted === 'function') {
+          delCnt.textContent = 'Удалённые (' + ml.getDeleted().length + ')';
+        }
+        if (editCnt && typeof ml.getEdits === 'function') {
+          editCnt.textContent = 'Изменённые (' + ml.getEdits().length + ')';
+        }
+      });
+    }
     var bannerUrlInput = box.querySelector('#wdBannerUrl');
     if (bannerUrlInput) {
       bannerUrlInput.addEventListener('change', applyChanges);
@@ -1343,6 +1527,7 @@
   }
 
   function stop() {
+    clearMlUnsub();
     closeModal();
     closeInlineSettings();
     if (injectTimer) { clearTimeout(injectTimer); injectTimer = null; }

@@ -248,12 +248,12 @@ object WouldDeletedMessages {
 
     private fun persistEdits(currentEdits: List<EditedRecord>) {
         val editIdList = if (editedIds.size > MAX_PERSISTED_IDS) {
-            val trimmed = editedIds.toList().takeLast(MAX_PERSISTED_IDS)
+            val trimmed = editedIds.toList().sorted().takeLast(MAX_PERSISTED_IDS)
             editedIds.clear()
             editedIds.addAll(trimmed)
             trimmed
         } else {
-            editedIds.toList()
+            editedIds.toList().sorted()
         }
         val arr = JSONArray()
         currentEdits.forEach { rec ->
@@ -300,12 +300,12 @@ object WouldDeletedMessages {
 
     private fun persist(currentLogs: List<DeletedRecord>) {
         val idList = if (deletedIds.size > MAX_PERSISTED_IDS) {
-            val trimmed = deletedIds.toList().takeLast(MAX_PERSISTED_IDS)
+            val trimmed = deletedIds.toList().sorted().takeLast(MAX_PERSISTED_IDS)
             deletedIds.clear()
             deletedIds.addAll(trimmed)
             trimmed
         } else {
-            deletedIds.toList()
+            deletedIds.toList().sorted()
         }
         val arr = JSONArray()
         currentLogs.forEach { rec ->

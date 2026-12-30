@@ -286,7 +286,13 @@ object WouldPreferences {
                     if (json.has("badges")) {
                         val parsed = parseBadgesJson(json.toString())
                         if (parsed.first.isNotEmpty() || parsed.second.isNotEmpty()) {
-                            File(ctx.filesDir, BADGES_CACHE_FILE).writeText(json.toString(), Charsets.UTF_8)
+                            val targetFile = File(ctx.filesDir, BADGES_CACHE_FILE)
+                            val tmpFile = File(ctx.filesDir, "$BADGES_CACHE_FILE.tmp")
+                            tmpFile.writeText(json.toString(), Charsets.UTF_8)
+                            if (!tmpFile.renameTo(targetFile)) {
+                                targetFile.writeText(json.toString(), Charsets.UTF_8)
+                                tmpFile.delete()
+                            }
                             _state.value = _state.value.copy(
                                 badges = parsed.first,
                                 userStyles = parsed.second,

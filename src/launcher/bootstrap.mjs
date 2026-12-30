@@ -161,18 +161,34 @@ export function listInstalledPluginsAndThemes() {
     return { plugins, themes };
 }
 
-function runPowerShell(script) {
+function runPowerShell(script, timeoutMs = 20_000) {
     return new Promise((resolve, reject) => {
+        let settled = false;
         const proc = spawn(
             "powershell.exe",
             ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
             { windowsHide: true }
         );
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try { proc.kill(); } catch {}
+            reject(new Error(`PowerShell timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
         let stdout = "";
         let stderr = "";
         proc.stdout.on("data", (d) => (stdout += d.toString()));
         proc.stderr.on("data", (d) => (stderr += d.toString()));
-        proc.on("exit", (code) => {
+        proc.once("error", (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+        });
+        proc.once("exit", (code) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
             if (code === 0) resolve(stdout.trim());
             else reject(new Error(stderr.trim() || `PowerShell exited with code ${code}`));
         });
@@ -319,18 +335,23 @@ export async function downloadAndInstallDiscord(onLog) {
  */
 export async function createDesktopShortcut() {
     const targetCmd = path.join(ROOT, "WouldDiscord.cmd");
+    if (!fs.existsSync(targetCmd)) {
+        throw new Error(`Не найден файл запуска: ${targetCmd}`);
+    }
     const discord = findDiscordInstall("auto");
     const iconPath = discord?.exePath || "";
     const ps = `
 $ws = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath('Desktop')
-$lnk = $ws.CreateShortcut((Join-Path $desktop 'Would Discord.lnk'))
+$lnkPath = Join-Path $desktop 'Would Discord.lnk'
+$lnk = $ws.CreateShortcut($lnkPath)
 $lnk.TargetPath = '${targetCmd.replace(/'/g, "''")}'
 $lnk.WorkingDirectory = '${ROOT.replace(/'/g, "''")}'
 $lnk.Description = 'Would Discord — запуск Discord без VPN'
 ${iconPath ? `$lnk.IconLocation = '${iconPath.replace(/'/g, "''")},0'` : ""}
 $lnk.Save()
+Write-Output $lnkPath
 `;
-    await runPowerShell(ps);
-    return path.join(process.env.USERPROFILE || "", "Desktop", "Would Discord.lnk");
+    const createdPath = await runPowerShell(ps);
+    return createdPath || path.join(process.env.USERPROFILE || "", "Desktop", "Would Discord.lnk");
 }

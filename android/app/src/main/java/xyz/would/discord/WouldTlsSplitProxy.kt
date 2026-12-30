@@ -9,6 +9,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -173,7 +174,7 @@ class WouldTlsSplitProxy {
                     portStr = authority.substring(lastColon + 1).trim()
                 }
             }
-            if (host.isEmpty()) return null
+            if (host.isEmpty() || host.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }) return null
             val port = portStr.toIntOrNull() ?: return null
             if (port !in 1..65535) return null
             return host to port
@@ -182,6 +183,7 @@ class WouldTlsSplitProxy {
 
     private val running = AtomicBoolean(false)
     private val activeTunnels = AtomicInteger(0)
+    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val pool = Executors.newCachedThreadPool { r ->
         Thread(r, "WouldTlsSplitWorker").apply { isDaemon = true }
     }
@@ -240,6 +242,9 @@ class WouldTlsSplitProxy {
         }
         acceptThread?.interrupt()
         acceptThread = null
+        val snapshot = activeSockets.toList()
+        activeSockets.clear()
+        snapshot.forEach { sock -> runCatching { sock.close() } }
     }
 
     private fun acceptLoop(srv: ServerSocket) {
@@ -262,6 +267,7 @@ class WouldTlsSplitProxy {
 
     private fun handleClient(client: Socket) {
         activeTunnels.incrementAndGet()
+        activeSockets.add(client)
         var upstream: Socket? = null
         try {
             client.tcpNoDelay = true
@@ -290,7 +296,7 @@ class WouldTlsSplitProxy {
                 return
             }
             val (targetHost, targetPort) = parsed
-            if (isLocalHostname(targetHost) || WouldSecurity.isPrivateOrReservedIp(targetHost) && isIpLiteral(targetHost)) {
+            if (isLocalHostname(targetHost) || (isIpLiteral(targetHost) && WouldSecurity.isPrivateOrReservedIp(targetHost))) {
                 clientOut.write("HTTP/1.1 403 Forbidden\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
                 clientOut.flush()
                 return
@@ -312,6 +318,7 @@ class WouldTlsSplitProxy {
                 connect(InetSocketAddress(resolvedIp, targetPort), CONNECT_TIMEOUT_MS)
                 soTimeout = IDLE_TIMEOUT_MS
             }
+            activeSockets.add(upstream)
             val upIn = upstream.getInputStream()
             val upOut = upstream.getOutputStream()
 
@@ -333,7 +340,11 @@ class WouldTlsSplitProxy {
         } catch (t: Throwable) {
             Log.w(TAG, "Tunnel error: ${t.javaClass.simpleName}: ${t.message}")
         } finally {
-            runCatching { upstream?.close() }
+            if (upstream != null) {
+                activeSockets.remove(upstream)
+                runCatching { upstream.close() }
+            }
+            activeSockets.remove(client)
             runCatching { client.close() }
             activeTunnels.decrementAndGet()
         }
