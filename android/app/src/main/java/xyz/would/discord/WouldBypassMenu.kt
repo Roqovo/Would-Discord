@@ -172,10 +172,13 @@ fun WouldBypassMenuCard(
                         if (probing || autoTuning) return@Button
                         probing = true
                         scope.launch {
-                            probeResults = withContext(Dispatchers.IO) {
-                                WouldNetworkController.probeDiscord()
+                            try {
+                                probeResults = withContext(Dispatchers.IO) {
+                                    WouldNetworkController.probeDiscord()
+                                }
+                            } finally {
+                                probing = false
                             }
-                            probing = false
                         }
                     },
                     shape = RoundedCornerShape(50),
@@ -206,51 +209,54 @@ fun WouldBypassMenuCard(
                         autoTuning = true
                         autoTuneStatus = "Запуск автоподбора..."
                         scope.launch {
-                            val candidates = listOf(
-                                "mobile_oob",
-                                "voice_udp_strong",
-                                "voice_no_udp_fake",
-                                "ttl_aggressive",
-                                "tlsrec_only",
-                                "fake_md5sig",
-                                "disorder_sni",
-                                "alt_disorder_fake",
-                                "auto_balanced",
-                            )
-                            var foundName: String? = null
-                            var bestPartial: Triple<String, Int, List<WouldNetworkController.ProbeResult>>? = null
-                            for ((idx, id) in candidates.withIndex()) {
-                                val st = WouldBypassStrategies.byId(id)
-                                autoTuneStatus = "Проверка ${idx + 1}/${candidates.size}: ${st.title}..."
-                                strategyId = st.id
-                                WouldNetworkController.setStrategy(ctx, st.id)
-                                delay(1600L)
-                                val res = withContext(Dispatchers.IO) {
-                                    WouldNetworkController.probeDiscord()
+                            try {
+                                val candidates = listOf(
+                                    "mobile_oob",
+                                    "voice_udp_strong",
+                                    "voice_no_udp_fake",
+                                    "ttl_aggressive",
+                                    "tlsrec_only",
+                                    "fake_md5sig",
+                                    "disorder_sni",
+                                    "alt_disorder_fake",
+                                    "auto_balanced",
+                                )
+                                var foundName: String? = null
+                                var bestPartial: Triple<String, Int, List<WouldNetworkController.ProbeResult>>? = null
+                                for ((idx, id) in candidates.withIndex()) {
+                                    val st = WouldBypassStrategies.byId(id)
+                                    autoTuneStatus = "Проверка ${idx + 1}/${candidates.size}: ${st.title}..."
+                                    strategyId = st.id
+                                    WouldNetworkController.setStrategy(ctx, st.id)
+                                    delay(1600L)
+                                    val res = withContext(Dispatchers.IO) {
+                                        WouldNetworkController.probeDiscord()
+                                    }
+                                    probeResults = res
+                                    val okCount = res.count { it.ok }
+                                    if (okCount == res.size && res.isNotEmpty()) {
+                                        val avgMs = res.map { it.latencyMs }.average().toLong()
+                                        foundName = "${st.title} (~${avgMs} мс)"
+                                        break
+                                    }
+                                    if (bestPartial == null || okCount > bestPartial.second) {
+                                        bestPartial = Triple(st.id, okCount, res)
+                                    }
                                 }
-                                probeResults = res
-                                val okCount = res.count { it.ok }
-                                if (okCount == res.size && res.isNotEmpty()) {
-                                    val avgMs = res.map { it.latencyMs }.average().toLong()
-                                    foundName = "${st.title} (~${avgMs} мс)"
-                                    break
+                                autoTuneStatus = if (foundName != null) {
+                                    "Найден рабочий: $foundName"
+                                } else if (bestPartial != null && bestPartial.second > 0) {
+                                    val st = WouldBypassStrategies.byId(bestPartial.first)
+                                    strategyId = st.id
+                                    WouldNetworkController.setStrategy(ctx, st.id)
+                                    probeResults = bestPartial.third
+                                    "Частично работает (${bestPartial.second}/3): ${st.title}"
+                                } else {
+                                    "Ни одна стратегия не пробила все точки. Проверьте, выключен ли другой VPN."
                                 }
-                                if (bestPartial == null || okCount > bestPartial.second) {
-                                    bestPartial = Triple(st.id, okCount, res)
-                                }
+                            } finally {
+                                autoTuning = false
                             }
-                            autoTuneStatus = if (foundName != null) {
-                                "Найден рабочий: $foundName"
-                            } else if (bestPartial != null && bestPartial.second > 0) {
-                                val st = WouldBypassStrategies.byId(bestPartial.first)
-                                strategyId = st.id
-                                WouldNetworkController.setStrategy(ctx, st.id)
-                                probeResults = bestPartial.third
-                                "Частично работает (${bestPartial.second}/3): ${st.title}"
-                            } else {
-                                "Ни одна стратегия не пробила все точки. Проверьте, выключен ли другой VPN."
-                            }
-                            autoTuning = false
                         }
                     },
                     shape = RoundedCornerShape(50),
@@ -317,7 +323,7 @@ fun WouldBypassMenuCard(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
+                            .clickable(enabled = !autoTuning) {
                                 mode = item
                                 WouldNetworkController.setBypassMode(ctx, item)
                             },
@@ -364,7 +370,7 @@ fun WouldBypassMenuCard(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(enabled = !autoTuning) {
                                     splitMode = sm
                                     WouldNetworkController.setTlsSplitMode(sm)
                                 },
@@ -499,6 +505,7 @@ fun WouldBypassMenuCard(
 
                 Spacer(Modifier.height(2.dp))
                 FilledTonalButton(
+                    enabled = !autoTuning,
                     onClick = { WouldNetworkController.restartBypass(ctx) },
                     shape = RoundedCornerShape(50),
                     modifier = Modifier.fillMaxWidth(),

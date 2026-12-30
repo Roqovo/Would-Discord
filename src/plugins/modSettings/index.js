@@ -333,6 +333,7 @@
               (up.error ? ' <span style="color:#ff8a95">(' + escHtml(up.error) + ')</span>' : ' <span style="color:var(--text-muted,#b8a9ac)">(' + (up.enabled ? 'включён' : 'выключен') + ')</span>') +
             '</div>' +
             '<div style="display:flex;gap:6px;align-items:center">' +
+              (pm && typeof pm.update === 'function' ? '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-plug-edit="' + escHtml(up.id) + '">Изм.</button>' : '') +
               '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-plug-toggle="' + escHtml(up.id) + '">' + (up.enabled ? 'Выкл' : 'Вкл') + '</button>' +
               '<button type="button" class="wd-ms-del" data-wd-plug-del="' + escHtml(up.id) + '" title="Удалить">×</button>' +
             '</div>' +
@@ -421,9 +422,9 @@
           '</div>' +
           '<div class="wd-ms-row"><input id="wdMsgLogSearch" type="text" placeholder="Поиск по автору или тексту..." style="width:100%"></div>' +
           '<div id="wdMsgLogDelCount" style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ff8a95">Удалённые (' + mlDeleted.length + ')</div>' +
-          '<div class="wd-ms-list" style="max-height:190px;overflow-y:auto">' + deletedListHtml + '</div>' +
+          '<div id="wdMsgLogDelList" class="wd-ms-list" style="max-height:190px;overflow-y:auto">' + deletedListHtml + '</div>' +
           '<div id="wdMsgLogEditCount" style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ffd54a">Изменённые (' + mlEdits.length + ')</div>' +
-          '<div class="wd-ms-list" style="max-height:190px;overflow-y:auto">' + editedListHtml + '</div>' +
+          '<div id="wdMsgLogEditList" class="wd-ms-list" style="max-height:190px;overflow-y:auto">' + editedListHtml + '</div>' +
         '</div>'
       : '';
 
@@ -808,10 +809,27 @@
     if (msgLogSearch) {
       msgLogSearch.addEventListener('input', function () {
         var q = (msgLogSearch.value || '').trim().toLowerCase();
-        box.querySelectorAll('[data-wd-log-item]').forEach(function (item) {
-          var hay = item.getAttribute('data-wd-log-q') || '';
-          item.style.display = (!q || hay.indexOf(q) !== -1) ? '' : 'none';
-        });
+        var countMatches = function (sel) {
+          var host = box.querySelector(sel);
+          if (!host) return { shown: 0, total: 0 };
+          var items = host.querySelectorAll('[data-wd-log-item]');
+          var shown = 0;
+          items.forEach(function (item) {
+            var hay = item.getAttribute('data-wd-log-q') || '';
+            var match = !q || hay.indexOf(q) !== -1;
+            item.style.display = match ? '' : 'none';
+            if (match) shown++;
+          });
+          return { shown: shown, total: items.length };
+        };
+        var delM = countMatches('#wdMsgLogDelList');
+        var edM = countMatches('#wdMsgLogEditList');
+        var delCnt = box.querySelector('#wdMsgLogDelCount');
+        var edCnt = box.querySelector('#wdMsgLogEditCount');
+        var delAll = (ml && typeof ml.getDeleted === 'function') ? ml.getDeleted().length : delM.total;
+        var edAll = (ml && typeof ml.getEdits === 'function') ? ml.getEdits().length : edM.total;
+        if (delCnt) delCnt.textContent = q ? ('Удалённые (' + delM.shown + '/' + delAll + ')') : ('Удалённые (' + delAll + ')');
+        if (edCnt) edCnt.textContent = q ? ('Изменённые (' + edM.shown + '/' + edAll + ')') : ('Изменённые (' + edAll + ')');
       });
     }
     box.querySelectorAll('[data-wd-copy-text]').forEach(function (btn) {
@@ -956,22 +974,49 @@
         reader.readAsText(f);
       });
     }
+    var editingPluginId = null;
     var plugAddBtn = box.querySelector('#wdPlugAddBtn');
+    var plugNameEl = box.querySelector('#wdPlugName');
+    var plugCodeEl = box.querySelector('#wdPlugCode');
     if (plugAddBtn && pm) {
       plugAddBtn.addEventListener('click', function () {
         var errEl = box.querySelector('#wdPlugErr');
         try {
-          pm.add({
-            name: (box.querySelector('#wdPlugName').value || '').trim(),
-            code: (box.querySelector('#wdPlugCode').value || '').trim(),
-            enabled: true
-          });
+          var pName = (plugNameEl.value || '').trim();
+          var pCode = (plugCodeEl.value || '').trim();
+          if (editingPluginId && typeof pm.update === 'function') {
+            pm.update(editingPluginId, { name: pName, code: pCode });
+            editingPluginId = null;
+          } else {
+            pm.add({ name: pName, code: pCode, enabled: true });
+          }
           refreshView();
         } catch (err) {
-          if (errEl) errEl.textContent = err && err.message ? err.message : 'Ошибка добавления';
+          if (errEl) {
+            errEl.style.color = '#ff8a95';
+            errEl.textContent = err && err.message ? err.message : 'Ошибка сохранения';
+          }
         }
       });
     }
+    box.querySelectorAll('[data-wd-plug-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!pm || !plugNameEl || !plugCodeEl || !plugAddBtn) return;
+        var targetId = btn.getAttribute('data-wd-plug-edit');
+        var found = (pm.list() || []).filter(function (x) { return x.id === targetId; })[0];
+        if (!found) return;
+        editingPluginId = found.id;
+        plugNameEl.value = found.name || '';
+        plugCodeEl.value = found.code || '';
+        plugAddBtn.textContent = 'Сохранить';
+        var errEl = box.querySelector('#wdPlugErr');
+        if (errEl) {
+          errEl.style.color = '#8dd1b0';
+          errEl.textContent = 'Редактирование «' + found.name + '» — нажми «Сохранить».';
+        }
+        plugCodeEl.focus();
+      });
+    });
     box.querySelectorAll('[data-wd-plug-toggle]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         if (!pm) return;

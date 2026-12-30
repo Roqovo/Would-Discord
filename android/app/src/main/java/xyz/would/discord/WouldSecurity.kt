@@ -102,6 +102,11 @@ object WouldSecurity {
                 if ((first and 0xFE00) == 0xFC00) return true // fc00::/7 ULA
                 if ((first and 0xFFC0) == 0xFE80) return true // fe80::/10 Link-Local
                 if ((first and 0xFF00) == 0xFF00) return true // ff00::/8 Multicast
+                val third = ((b[4].toInt() and 0xFF) shl 8) or (b[5].toInt() and 0xFF)
+                val fourth = ((b[6].toInt() and 0xFF) shl 8) or (b[7].toInt() and 0xFF)
+                if (first == 0x0100 && second == 0 && third == 0 && fourth == 0) return true // 100::/64 Discard-Only
+                if (first == 0x0064 && second == 0xFF9B && third == 1) return true // 64:ff9b:1::/48 Local-Use NAT64
+                if (first == 0x2001 && second == 0x0000) return true // 2001::/32 Teredo
                 if (first == 0x2001 && second == 0x0DB8) return true // 2001:db8::/32
                 false
             }

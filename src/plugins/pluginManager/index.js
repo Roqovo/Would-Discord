@@ -129,6 +129,28 @@
       if (entry.enabled) startRuntime(entry);
       return entry;
     },
+    update: function (id, patch) {
+      var MAX_CODE_BYTES = 256 * 1024;
+      var target = null;
+      var next = plugins.map(function (p) {
+        if (p.id !== id) return p;
+        var name = patch && patch.name !== undefined
+          ? (String(patch.name || '').trim() || p.name).slice(0, 64)
+          : p.name;
+        var code = patch && patch.code !== undefined
+          ? String(patch.code || '').trim()
+          : p.code;
+        if (!code) throw new Error('Код плагина пуст');
+        if (new TextEncoder().encode(code).length > MAX_CODE_BYTES) throw new Error('Код плагина превышает 256 КБ');
+        target = Object.assign({}, p, { name: name, code: code });
+        return target;
+      });
+      if (!target) return null;
+      persist(next);
+      if (target.enabled) startRuntime(target);
+      else stopRuntime(target.id);
+      return target;
+    },
     toggle: function (id) {
       var target = null;
       var next = plugins.map(function (p) {

@@ -452,6 +452,9 @@ async function testPluginManager() {
     await new Promise((r) => setTimeout(r, 20));
     const pm = sandbox.__wdPluginManager;
     assert.equal(pm.list().length, 1, "Must load plugins from IPC when localStorage is undefined");
+    const updated = pm.update("usr_1", { name: "Demo Edited", code: "return { stop() {} };" });
+    assert.equal(updated.name, "Demo Edited", "pluginManager.update must rename plugin cleanly");
+    assert.equal(pm.list()[0].name, "Demo Edited");
     pm.remove("usr_1");
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(diskPlugins.length, 0, "Removing last plugin must persist empty array to disk");
