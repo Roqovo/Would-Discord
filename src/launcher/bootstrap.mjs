@@ -222,10 +222,29 @@ async function downloadFile(url, destPath, onLog, timeoutMs = 15_000, maxBytes =
             try { await res.body?.cancel(); } catch {}
             throw new Error(`Файл превышает допустимый размер (${maxBytes} Б)`);
         }
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length > maxBytes) {
-            throw new Error(`Скачанный файл превышает допустимый размер (${maxBytes} Б)`);
+        const chunks = [];
+        let received = 0;
+        if (res.body && typeof res.body.getReader === "function") {
+            const reader = res.body.getReader();
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                const chunk = Buffer.from(value);
+                received += chunk.length;
+                if (received > maxBytes) {
+                    try { await reader.cancel(); } catch {}
+                    throw new Error(`Скачанный файл превышает допустимый размер (${maxBytes} Б)`);
+                }
+                chunks.push(chunk);
+            }
+        } else {
+            const rawBuf = Buffer.from(await res.arrayBuffer());
+            if (rawBuf.length > maxBytes) {
+                throw new Error(`Скачанный файл превышает допустимый размер (${maxBytes} Б)`);
+            }
+            chunks.push(rawBuf);
         }
+        const buf = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, received || undefined);
         fs.mkdirSync(path.dirname(destPath), { recursive: true });
         fs.writeFileSync(tmpPath, buf);
         fs.renameSync(tmpPath, destPath);
@@ -315,14 +334,25 @@ export async function downloadAndInstallDiscord(onLog) {
         }
     }
     onLog?.("Запуск установщика Discord...");
-    await new Promise((resolve, reject) => {
-        const proc = spawn(installerPath, [], { stdio: "ignore", detached: false });
-        proc.on("exit", (code) => {
-            if (code === 0) resolve();
-            else reject(new Error(`DiscordSetup завершился с кодом ${code}`));
+    try {
+        await new Promise((resolve, reject) => {
+            let settled = false;
+            const proc = spawn(installerPath, [], { stdio: "ignore", detached: false });
+            proc.once("exit", (code) => {
+                if (settled) return;
+                settled = true;
+                if (code === 0) resolve();
+                else reject(new Error(`DiscordSetup завершился с кодом ${code}`));
+            });
+            proc.once("error", (err) => {
+                if (settled) return;
+                settled = true;
+                reject(err);
+            });
         });
-        proc.on("error", reject);
-    });
+    } finally {
+        try { if (fs.existsSync(installerPath)) fs.unlinkSync(installerPath); } catch {}
+    }
     const installed = findDiscordInstall("auto");
     if (!installed) {
         throw new Error("Установка завершилась, но Discord не найден в %LOCALAPPDATA%");

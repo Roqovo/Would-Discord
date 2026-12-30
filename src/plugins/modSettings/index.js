@@ -251,6 +251,7 @@
             '<option value="multi_record"' + (curTlsMode === 'multi_record' ? ' selected' : '') + '>Multi-Record Split (~96 байт, альтернативный)</option>' +
           '</select></div>' +
           '<div class="wd-ms-row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+            (wd && typeof wd.clearDohCache === 'function' ? '<button id="wdClearDnsBtn" type="button" class="wd-ms-btn wd-ms-btn-sec">Сбросить DNS</button>' : '') +
             '<button id="wdProbeNetBtn" type="button" class="wd-ms-btn wd-ms-btn-sec">Проверить связь</button>' +
             (voiceStatus.active
               ? '<button id="wdVoiceToggleBtn" class="wd-ms-btn wd-ms-btn-sec">Выключить голос</button>'
@@ -621,6 +622,23 @@
         wd.setDohProvider(dohSel.value).then(function () {
           if (out) out.textContent = 'DoH обновлён: ' + dohSel.value + ' (для Chromium DoH применится после перезапуска).';
         }).catch(function () {});
+      });
+    }
+    var clearDnsBtn = box.querySelector('#wdClearDnsBtn');
+    if (clearDnsBtn && wd && typeof wd.clearDohCache === 'function') {
+      clearDnsBtn.addEventListener('click', function () {
+        var out = box.querySelector('#wdProbeNetOut');
+        clearDnsBtn.disabled = true;
+        wd.clearDohCache().then(function (res) {
+          if (out) {
+            out.style.color = '#8dd1b0';
+            out.textContent = 'DNS-кэш очищен (удалено записей: ' + (res && typeof res.cleared === 'number' ? res.cleared : 0) + ').';
+          }
+        }).catch(function () {
+          if (out) { out.style.color = '#ff8a95'; out.textContent = 'Не удалось очистить DNS-кэш.'; }
+        }).finally(function () {
+          clearDnsBtn.disabled = false;
+        });
       });
     }
     var probeNetBtn = box.querySelector('#wdProbeNetBtn');

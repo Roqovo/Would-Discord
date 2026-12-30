@@ -309,6 +309,10 @@ export async function startTlsSplitProxy(options = {}) {
         activeSockets.add(clientSocket);
         clientSocket.setTimeout(TUNNEL_IDLE_TIMEOUT_MS, () => clientSocket.destroy());
         clientSocket.on("close", () => activeSockets.delete(clientSocket));
+        const onEarlyClientError = () => {
+            if (!clientSocket.destroyed) clientSocket.destroy();
+        };
+        clientSocket.on("error", onEarlyClientError);
 
         const parsedTarget = parseConnectTarget(req.url);
         if (!parsedTarget) {
@@ -323,9 +327,17 @@ export async function startTlsSplitProxy(options = {}) {
         }
 
         let upstreamSocket;
+        let connectTimer = null;
+        const clearConnectTimer = () => {
+            if (connectTimer) {
+                clearTimeout(connectTimer);
+                connectTimer = null;
+            }
+        };
         try {
             const useDiscordBypass = splitAllHttps || isDiscordHost(targetHost);
             const { ip } = await resolveHost(targetHost);
+            if (clientSocket.destroyed) return;
             if (!ip || isPrivateOrReservedIp(ip)) {
                 clientSocket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
                 return;
@@ -335,22 +347,33 @@ export async function startTlsSplitProxy(options = {}) {
             activeSockets.add(upstreamSocket);
             upstreamSocket.setNoDelay(true);
             clientSocket.setNoDelay(true);
+            upstreamSocket.setTimeout(TUNNEL_IDLE_TIMEOUT_MS, () => upstreamSocket.destroy());
+            connectTimer = setTimeout(() => {
+                connectTimer = null;
+                if (upstreamSocket && !upstreamSocket.destroyed) upstreamSocket.destroy();
+            }, 10_000);
 
             upstreamSocket.on("close", () => {
+                clearConnectTimer();
                 activeSockets.delete(upstreamSocket);
                 if (!clientSocket.destroyed) clientSocket.destroy();
             });
             clientSocket.on("close", () => {
+                clearConnectTimer();
                 if (upstreamSocket && !upstreamSocket.destroyed) upstreamSocket.destroy();
             });
             upstreamSocket.on("error", () => {
+                clearConnectTimer();
                 if (!clientSocket.destroyed) clientSocket.destroy();
             });
+            clientSocket.removeListener("error", onEarlyClientError);
             clientSocket.on("error", () => {
+                clearConnectTimer();
                 if (upstreamSocket && !upstreamSocket.destroyed) upstreamSocket.destroy();
             });
 
             upstreamSocket.once("connect", () => {
+                clearConnectTimer();
                 if (clientSocket.destroyed) {
                     upstreamSocket.destroy();
                     return;
@@ -365,6 +388,7 @@ export async function startTlsSplitProxy(options = {}) {
                 }
             });
         } catch {
+            clearConnectTimer();
             if (upstreamSocket && !upstreamSocket.destroyed) upstreamSocket.destroy();
             if (!clientSocket.destroyed) {
                 clientSocket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");

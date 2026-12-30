@@ -62,5 +62,5 @@ html[data-wd-theme="liquidGlass"] .wd-ms-modal {
   -webkit-backdrop-filter: blur(22px) saturate(160%);
 }
 html[data-wd-theme="liquidGlass"] .wd-ms-modal .wd-ms-tabs {
-  background: rgba(16, 20, 32, .96);
+  background: #101420;
 }

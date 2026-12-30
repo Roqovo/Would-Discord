@@ -3,6 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isPrivateOrReservedIp } from "./ip-guard.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DOMAINS_PATH = path.join(__dirname, "discord-domains.txt");
@@ -26,6 +27,18 @@ const DOH_PROVIDERS = {
 };
 
 let activeDohProvider = "cloudflare";
+let cacheEpoch = 0;
+
+/**
+ * Clears all cached DoH/DNS records and bumps the cache epoch so in-flight
+ * lookups started before the reset cannot repopulate stale entries.
+ */
+export function clearDohCache() {
+    cacheEpoch++;
+    const cleared = cache.size;
+    cache.clear();
+    return cleared;
+}
 
 /**
  * Configures the preferred DoH provider ("cloudflare" | "google" | "quad9" | "off").
@@ -36,7 +49,7 @@ export function setDohProvider(provider) {
     const clean = ["cloudflare", "google", "quad9", "off"].includes(provider) ? provider : "cloudflare";
     if (clean !== activeDohProvider) {
         activeDohProvider = clean;
-        cache.clear();
+        clearDohCache();
     }
     return activeDohProvider;
 }
@@ -123,6 +136,7 @@ export async function resolveHost(hostname, timeoutMs = 3500) {
         return inFlight.get(clean);
     }
 
+    const reqEpoch = cacheEpoch;
     const promise = (async () => {
         for (const endpoint of getOrderedDohEndpoints()) {
             const controller = new AbortController();
@@ -133,16 +147,20 @@ export async function resolveHost(hostname, timeoutMs = 3500) {
                     signal: controller.signal
                 });
                 if (!res.ok) continue;
-                const json = await res.json();
+                const rawText = await res.text();
+                if (rawText.length > 65536) continue;
+                const json = JSON.parse(rawText);
                 const answers = Array.isArray(json?.Answer) ? json.Answer : [];
-                const record = answers.find((a) => a.type === 1 && net.isIPv4(a.data));
+                const record = answers.find((a) => a.type === 1 && net.isIPv4(a.data) && !isPrivateOrReservedIp(a.data));
                 if (record) {
                     const ttlSec = Math.min(Math.max(Number(record.TTL) || 60, 30), 300);
-                    setCacheEntry(clean, {
-                        ip: record.data,
-                        source: endpoint.name,
-                        expiresAt: Date.now() + ttlSec * 1000
-                    });
+                    if (reqEpoch === cacheEpoch) {
+                        setCacheEntry(clean, {
+                            ip: record.data,
+                            source: endpoint.name,
+                            expiresAt: Date.now() + ttlSec * 1000
+                        });
+                    }
                     return { ip: record.data, source: endpoint.name };
                 }
             } catch {
@@ -153,7 +171,12 @@ export async function resolveHost(hostname, timeoutMs = 3500) {
         }
 
         const sys = await dns.lookup(clean, { family: 4 });
-        setCacheEntry(clean, { ip: sys.address, source: "system", expiresAt: Date.now() + 60_000 });
+        if (!sys.address || isPrivateOrReservedIp(sys.address)) {
+            throw new Error(`System DNS returned non-public IP for ${clean}: ${sys.address || "empty"}`);
+        }
+        if (reqEpoch === cacheEpoch) {
+            setCacheEntry(clean, { ip: sys.address, source: "system", expiresAt: Date.now() + 60_000 });
+        }
         return { ip: sys.address, source: "system" };
     })();
 

@@ -381,6 +381,7 @@ export async function startAppServer(options = {}) {
         const edge = findEdgePath();
         if (edge) {
             uiProc = spawn(edge, [`--app=${appUrl}`, "--window-size=900,720"], { stdio: "ignore" });
+            uiProc.once("error", (err) => broadcastLog(`Не удалось открыть окно Edge: ${err.message}`));
             uiProc.once("exit", async () => {
                 uiOpen = false;
                 // Keep bypass alive while Discord is running; exit cleanly once Discord closes

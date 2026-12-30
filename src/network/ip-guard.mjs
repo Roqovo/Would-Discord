@@ -103,6 +103,9 @@ export function isPrivateOrReservedIp(rawIp) {
     if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 Unique Local Address
     if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 Link-Local
     if ((first & 0xff00) === 0xff00) return true; // ff00::/8 Multicast
+    if (first === 0x0100 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0) return true; // 100::/64 Discard-Only
+    if (first === 0x0064 && hextets[1] === 0xff9b && hextets[2] === 1) return true; // 64:ff9b:1::/48 Local-Use NAT64
+    if (first === 0x2001 && hextets[1] === 0x0000) return true; // 2001::/32 Teredo
     if (first === 0x2001 && hextets[1] === 0x0db8) return true; // 2001:db8::/32 Documentation
 
     return false;

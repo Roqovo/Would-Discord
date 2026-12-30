@@ -14,7 +14,7 @@ import {
     writeFileAtomicSync
 } from "../launcher/bootstrap.mjs";
 import { isZapretAlive, startZapretWatcher } from "../launcher/launcher.mjs";
-import { getDohProvider, isDiscordHost, resolveHost, setDohProvider } from "../network/doh-resolver.mjs";
+import { clearDohCache, getDohProvider, isDiscordHost, resolveHost, setDohProvider } from "../network/doh-resolver.mjs";
 import { isPrivateOrReservedIp } from "../network/ip-guard.mjs";
 import { probeDiscordConnectivity } from "../network/prober.mjs";
 import { startTlsSplitProxy } from "../network/tls-split-proxy.mjs";
@@ -730,6 +730,10 @@ handleTrusted("would:set-doh-provider", (_ev, provider) => {
     const clean = setDohProvider(String(provider || "cloudflare"));
     saveUserSettings({ dohProvider: clean });
     return { ok: true, dohProvider: clean };
+});
+handleTrusted("would:clear-doh-cache", () => {
+    const cleared = clearDohCache();
+    return { ok: true, cleared };
 });
 handleTrusted("would:probe-network", async () => {
     const useProxy = Boolean(proxyServer?.port && proxyServer?.isTlsSplitEnabled?.());
