@@ -394,6 +394,12 @@ public final class WouldVpnService extends VpnService {
         }
     }
 
+    private synchronized void autoRestartIfActive() {
+        if (!started || stopRequested) return;
+        Log.w(TAG, "ByeDPI stopped unexpectedly; auto-restarting tunnel");
+        restartTunnel();
+    }
+
     private void startWatchdog() {
         stopWatchdog();
         watchdogThread = new Thread(() -> {
@@ -405,8 +411,7 @@ public final class WouldVpnService extends VpnService {
                 }
                 if (!started || stopRequested) break;
                 if (!proxy.isRunning()) {
-                    Log.w(TAG, "ByeDPI stopped unexpectedly; auto-restarting tunnel");
-                    restartTunnel();
+                    autoRestartIfActive();
                     break;
                 }
             }

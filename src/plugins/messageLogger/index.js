@@ -47,6 +47,7 @@
   var state = {
     enabled: true,
     deletedMarker: DEFAULT_MARKER,
+    ignoredChannels: [],
     deletedIds: [],
     deleted: [],
     edits: []
@@ -165,6 +166,23 @@
     };
   }
 
+  var ignoredSet = new Set();
+  var ignoredChangedByUser = false;
+
+  function normalizeChannelIdList(list) {
+    var arr = Array.isArray(list) ? list : String(list || '').split(/[\s,;]+/);
+    var seen = new Set();
+    var out = [];
+    for (var i = 0; i < arr.length && out.length < 100; i++) {
+      var id = String(arr[i] || '').trim();
+      if (SNOWFLAKE_RE.test(id) && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  }
+
   function applyLoadedState(raw, mergeOnly) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
     if (!enabledChangedByUser) {
@@ -172,6 +190,10 @@
     }
     if (!markerChangedByUser) {
       state.deletedMarker = clampStr(raw.deletedMarker || DEFAULT_MARKER, 12) || DEFAULT_MARKER;
+    }
+    if (!ignoredChangedByUser && Array.isArray(raw.ignoredChannels)) {
+      state.ignoredChannels = normalizeChannelIdList(raw.ignoredChannels);
+      ignoredSet = new Set(state.ignoredChannels);
     }
     var loadedIds = Array.isArray(raw.deletedIds)
       ? raw.deletedIds.map(function (id) { return String(id || '').trim(); }).filter(function (id) { return SNOWFLAKE_RE.test(id); })
@@ -240,9 +262,11 @@
 
   function persistState() {
     state.deletedIds = Array.from(deletedIdSet).slice(-MAX_IDS);
+    state.ignoredChannels = Array.from(ignoredSet).slice(0, 100);
     var payload = {
       enabled: state.enabled,
       deletedMarker: state.deletedMarker,
+      ignoredChannels: state.ignoredChannels,
       deletedIds: state.deletedIds,
       deleted: state.deleted,
       edits: state.edits
@@ -284,8 +308,20 @@
   function extractContent(msg) {
     if (!msg) return '';
     var text = typeof msg.content === 'string' ? msg.content.trim() : '';
+    if (!text && Array.isArray(msg.sticker_items) && msg.sticker_items.length) {
+      var sn = clampStr(msg.sticker_items[0] && msg.sticker_items[0].name, 64);
+      text = sn ? ('[стикер: ' + sn + ']') : '[стикер]';
+    }
+    if (!text && Array.isArray(msg.embeds) && msg.embeds.length) {
+      var emb = msg.embeds[0] || {};
+      var embTxt = clampStr(emb.title || emb.description || '', 120);
+      text = embTxt ? ('[эмбед: ' + embTxt + ']') : '[эмбед]';
+    }
     if (!text && Array.isArray(msg.attachments) && msg.attachments.length) {
-      text = '[вложение: ' + msg.attachments.length + ']';
+      var firstFn = clampStr(msg.attachments[0] && msg.attachments[0].filename, 64);
+      text = msg.attachments.length === 1 && firstFn
+        ? ('[вложение: ' + firstFn + ']')
+        : ('[вложение: ' + msg.attachments.length + ']');
     }
     return clampStr(text, MAX_CONTENT_LEN);
   }
@@ -407,10 +443,12 @@
     var mid = String(messageId || '').trim();
     var cid = String(channelId || '').trim();
     if (!SNOWFLAKE_RE.test(mid) || deletedIdSet.has(mid)) return;
+    if (cid && ignoredSet.has(cid)) return;
 
     var cached = msgCache.get(mid) || null;
     var domSnap = (!cached || (!cached.content && !cached.authorName)) ? snapshotFromDom(cid, mid) : null;
     var finalCid = cid || (cached && cached.channelId) || (domSnap && domSnap.channelId) || '';
+    if (finalCid && ignoredSet.has(finalCid)) return;
     var authorName = clampStr((cached && cached.authorName) || (domSnap && domSnap.authorName) || 'Пользователь', MAX_AUTHOR_LEN) || 'Пользователь';
     var content = clampStr((cached && cached.content) || (domSnap && domSnap.content) || '[текст не был загружен]', MAX_CONTENT_LEN);
 
@@ -550,6 +588,8 @@
       var mid = String(msg.id);
       var cid = String(msg.channel_id || action.channelId || '');
       var prev = msgCache.get(mid) || snapshotFromDom(cid, mid);
+      var effUpdCid = cid || (prev && prev.channelId) || '';
+      if (effUpdCid && ignoredSet.has(effUpdCid)) return false;
       var newAuthor = extractAuthor(msg) || (prev && prev.authorName) || 'Пользователь';
       var hasContentField = Object.prototype.hasOwnProperty.call(msg, 'content');
       var newContent = hasContentField ? extractContent(msg) : ((prev && prev.content) || '');
@@ -576,8 +616,11 @@
 
     if (state.enabled && type === 'MESSAGE_DELETE') {
       var delId = action.id || action.messageId;
-      if (delId) {
-        recordDeleted(action.channelId || action.channel_id, delId);
+      var delCid = String(action.channelId || action.channel_id || '').trim();
+      var cachedDel = delId ? msgCache.get(String(delId)) : null;
+      var effDelCid = delCid || (cachedDel && cachedDel.channelId) || '';
+      if (delId && (!effDelCid || !ignoredSet.has(effDelCid))) {
+        recordDeleted(effDelCid, delId);
         scheduleDomScan();
         // Return true to BLOCK Discord's stores from removing the message!
         return true;
@@ -585,12 +628,14 @@
     }
 
     if (state.enabled && type === 'MESSAGE_DELETE_BULK' && Array.isArray(action.ids)) {
-      var bulkCid = action.channelId || action.channel_id;
-      action.ids.forEach(function (id) {
-        recordDeleted(bulkCid, id);
-      });
-      scheduleDomScan();
-      return true;
+      var bulkCid = String(action.channelId || action.channel_id || '').trim();
+      if (!bulkCid || !ignoredSet.has(bulkCid)) {
+        action.ids.forEach(function (id) {
+          recordDeleted(bulkCid, id);
+        });
+        scheduleDomScan();
+        return true;
+      }
     }
 
     return false;
@@ -817,6 +862,14 @@
         deletedCount: state.deleted.length,
         editCount: state.edits.length
       };
+    },
+    getIgnoredChannels: function () { return state.ignoredChannels.slice(); },
+    setIgnoredChannels: function (list) {
+      ignoredChangedByUser = true;
+      state.ignoredChannels = normalizeChannelIdList(list);
+      ignoredSet = new Set(state.ignoredChannels);
+      persistState();
+      return state.ignoredChannels.slice();
     },
     getDeleted: function () { return state.deleted.slice(); },
     getEdits: function () { return state.edits.slice(); },

@@ -70,14 +70,21 @@
     '.wd-ms-inline-wrap{padding:18px 20px 44px;max-width:740px;width:100%;box-sizing:border-box;color:var(--text-normal,#f5ecee);font-family:var(--font-primary,"Segoe UI",sans-serif)}',
     'html[data-wd-platform="android"] .wd-ms-inline-wrap{padding:12px 12px 36px}',
     '.wd-ms-native-hidden{display:none!important}',
-    '.wd-ms-tabs{position:sticky;top:0;z-index:5;display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;padding:6px 0 10px;margin:0 0 12px 0;background:var(--background-primary,var(--background-secondary,#181214));border-bottom:1px solid rgba(255,255,255,.08)}',
-    '.wd-ms-tab{all:unset;box-sizing:border-box;flex:0 0 auto;padding:6px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:var(--text-muted,#b5bac1);font-size:12px;font-weight:600;cursor:pointer;transition:background .12s,color .12s,border-color .12s}',
+    '.wd-ms-tabs{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:5px;padding:10px 0 10px;margin:0 0 12px 0;background:var(--background-primary,var(--background-secondary,#181214));border-bottom:1px solid rgba(255,255,255,.08)}',
+    '.wd-ms-modal .wd-ms-tabs{top:-18px;margin:-4px -20px 12px;padding:12px 20px 10px;background:var(--background-secondary,#181214)}',
+    'html[data-wd-platform="android"] .wd-ms-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}',
+    'html[data-wd-platform="android"] .wd-ms-tabs::-webkit-scrollbar{display:none}',
+    '.wd-ms-tab{all:unset;box-sizing:border-box;flex:0 0 auto;padding:5px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:var(--text-muted,#b5bac1);font-size:12px;font-weight:600;cursor:pointer;transition:background .12s,color .12s,border-color .12s}',
     '.wd-ms-tab:hover,.wd-ms-tab.wd-active{background:var(--wd-user-accent,#f23044);color:var(--wd-on-accent,#ffffff);border-color:var(--wd-user-accent,#f23044)}',
-    '.wd-ms-sec{scroll-margin-top:52px;margin-bottom:14px;padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.07);transition:border-color .2s}',
+    '.wd-ms-sec{scroll-margin-top:92px;margin-bottom:14px;padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.07);transition:border-color .2s}',
     '.wd-ms-sec.wd-sec-focus{border-color:var(--wd-user-accent,#f23044)}',
     '.wd-ms-backdrop{position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.68);display:flex;align-items:center;justify-content:center;padding:20px}',
     'html[data-wd-platform="android"] .wd-ms-backdrop{padding:8px;align-items:flex-end}',
-    '.wd-ms-modal{width:100%;max-width:600px;max-height:86vh;overflow-y:auto;background:var(--background-secondary,#181214);color:var(--text-normal,#f5ecee);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:18px 20px;font-family:var(--font-primary,"Segoe UI",sans-serif)}',
+    '.wd-ms-modal{width:100%;max-width:632px;max-height:86vh;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent;background:var(--background-secondary,#181214);color:var(--text-normal,#f5ecee);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:18px 20px;font-family:var(--font-primary,"Segoe UI",sans-serif)}',
+    '.wd-ms-modal::-webkit-scrollbar,.wd-ms-list::-webkit-scrollbar{width:6px;height:6px}',
+    '.wd-ms-modal::-webkit-scrollbar-track,.wd-ms-list::-webkit-scrollbar-track{background:transparent}',
+    '.wd-ms-modal::-webkit-scrollbar-thumb,.wd-ms-list::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:999px}',
+    '.wd-ms-modal input[type=checkbox],.wd-ms-inline-wrap input[type=checkbox]{accent-color:var(--wd-user-accent,#f23044);width:16px;height:16px;cursor:pointer}',
     'html[data-wd-platform="android"] .wd-ms-modal{max-width:100%;max-height:90dvh;border-radius:16px;padding:14px}',
     '.wd-ms-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.08)}',
     '.wd-ms-title{margin:0;font-size:17px;font-weight:700}',
@@ -385,11 +392,13 @@
     ].map(function (m) {
       return '<option value="' + escHtml(m.id) + '"' + (mlMarker === m.id ? ' selected' : '') + '>' + escHtml(m.label) + '</option>';
     }).join('');
+    var mlIgnored = ml && typeof ml.getIgnoredChannels === 'function' ? ml.getIgnoredChannels().join(', ') : '';
     var msgLogSecHtml = ml
       ? '<div class="wd-ms-sec" data-wd-sec="logs">' +
           '<h3>Логи сообщений (Anti-Delete + Anti-Edit)</h3>' +
           '<div class="wd-ms-row"><span>Сохранять удалённые и изменённые сообщения</span><input id="wdMsgLogEn" type="checkbox"' + (mlEnabled ? ' checked' : '') + '></div>' +
           '<div class="wd-ms-row"><span>Знак удалённого сообщения в чате</span><select id="wdMsgLogMarker">' + mlMarkerOpts + '</select></div>' +
+          '<div class="wd-ms-row" style="flex-direction:column;align-items:stretch;gap:4px"><span style="font-size:12px;color:var(--text-muted,#b8a9ac)">Игнорировать каналы (ID через запятую)</span><input id="wdMsgLogIgnore" type="text" placeholder="123456789012345678, ..." value="' + escHtml(mlIgnored) + '"></div>' +
           '<div class="wd-ms-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;margin-top:8px">' +
             '<span id="wdMsgLogStatus" style="font-size:11px;color:' + (mlHooked ? '#8dd1b0' : '#f4c974') + '">' + (mlHooked ? 'Перехват активен' + escHtml(mlModeLabel) + ' · удалённые остаются в чате' : 'Ожидание подключения к Discord...') + '</span>' +
             '<div style="display:flex;gap:6px">' +
@@ -728,6 +737,13 @@
     if (msgLogEn && ml) {
       msgLogEn.addEventListener('change', function () {
         ml.setEnabled(msgLogEn.checked);
+      });
+    }
+    var msgLogIgnore = box.querySelector('#wdMsgLogIgnore');
+    if (msgLogIgnore && ml && typeof ml.setIgnoredChannels === 'function') {
+      msgLogIgnore.addEventListener('change', function () {
+        var next = ml.setIgnoredChannels(msgLogIgnore.value);
+        msgLogIgnore.value = next.join(', ');
       });
     }
     var msgLogClear = box.querySelector('#wdMsgLogClear');

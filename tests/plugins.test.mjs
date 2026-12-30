@@ -262,6 +262,52 @@ async function testMessageLogger() {
         ]
     });
     assert.deepEqual(loadedBatches[1], ["200000000000000001", "200000000000000002", "200000000000000003", "200000000000000004", "200000000000000009"]);
+
+    // Stickers, embeds, and ignoredChannels
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_CREATE",
+        channelId: "100000000000000001",
+        message: {
+            id: "200000000000000020",
+            channel_id: "100000000000000001",
+            content: "",
+            sticker_items: [{ name: "WaveCat" }],
+            author: { id: "300000000000000003", username: "bob" }
+        }
+    });
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_CREATE",
+        channelId: "100000000000000001",
+        message: {
+            id: "200000000000000021",
+            channel_id: "100000000000000001",
+            content: "",
+            embeds: [{ title: "Release Note" }],
+            author: { id: "300000000000000003", username: "bob" }
+        }
+    });
+    fakeDispatcher.dispatch({ type: "MESSAGE_DELETE", channelId: "100000000000000001", id: "200000000000000020" });
+    fakeDispatcher.dispatch({ type: "MESSAGE_DELETE", channelId: "100000000000000001", id: "200000000000000021" });
+    assert.equal(ml2.getDeleted().find((r) => r.messageId === "200000000000000020").content, "[стикер: WaveCat]");
+    assert.equal(ml2.getDeleted().find((r) => r.messageId === "200000000000000021").content, "[эмбед: Release Note]");
+
+    ml2.setIgnoredChannels("100000000000000099, invalid");
+    assert.deepEqual(ml2.getIgnoredChannels(), ["100000000000000099"]);
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_CREATE",
+        channelId: "100000000000000099",
+        message: {
+            id: "200000000000000098",
+            channel_id: "100000000000000099",
+            content: "secret ignored",
+            author: { id: "300000000000000003", username: "bob" }
+        }
+    });
+    const prevDelLen = ml2.getDeleted().length;
+    fakeDispatcher.dispatch({ type: "MESSAGE_DELETE", channelId: "100000000000000099", id: "200000000000000099" });
+    fakeDispatcher.dispatch({ type: "MESSAGE_DELETE", id: "200000000000000098" });
+    assert.equal(ml2.getDeleted().length, prevDelLen, "Ignored channel deletes (even without channelId) must not be logged");
+
     ml2.stop();
     console.log("[PASS] messageLogger (multi-runtime, decoy skip, IPC without localStorage, reinject asc/desc)");
 }

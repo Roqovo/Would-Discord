@@ -19,6 +19,11 @@
     --ok: #8dd1b0;
   }
   * { box-sizing: border-box; }
+  html { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) var(--bg); }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(242, 48, 68, 0.45); }
   body {
     margin: 0;
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -114,7 +119,9 @@
       </label>
       <label>
         Стратегия для голоса и строгого DPI (Zapret)
-        <select id="strategySelect"></select>
+        <select id="strategySelect">
+          <option value="" disabled selected>Загрузка стратегий...</option>
+        </select>
       </label>
       <label>
         DNS-over-HTTPS (защита от подмены DNS)

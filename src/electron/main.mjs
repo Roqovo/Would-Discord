@@ -1095,6 +1095,9 @@ handleTrusted("would:save-message-log", (_ev, raw) => {
     const clean = {
         enabled: raw.enabled !== false,
         deletedMarker: typeof raw.deletedMarker === "string" ? raw.deletedMarker.trim().slice(0, 12) || "✕" : "✕",
+        ignoredChannels: Array.isArray(raw.ignoredChannels)
+            ? Array.from(new Set(raw.ignoredChannels.map((id) => String(id || "").trim()).filter((id) => /^\d{15,22}$/.test(id)))).slice(0, 100)
+            : [],
         deletedIds: Array.isArray(raw.deletedIds)
             ? Array.from(new Set(raw.deletedIds.map((id) => String(id || "").trim()).filter((id) => /^\d{15,22}$/.test(id)))).slice(-2000)
             : [],
