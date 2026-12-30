@@ -53,6 +53,15 @@ html[data-wd-theme] {
   --brand-560: color-mix(in srgb, var(--wd-accent) 88%, black);
   --brand-600: color-mix(in srgb, var(--wd-accent) 80%, black);
   --brand-experiment: var(--wd-accent);
+  --brand-new-500: var(--wd-accent);
+  --button-filled-brand-background: var(--wd-accent);
+  --button-filled-brand-background-hover: color-mix(in srgb, var(--wd-accent) 88%, black);
+  --button-filled-brand-background-active: color-mix(in srgb, var(--wd-accent) 80%, black);
+  --button-filled-brand-text: var(--wd-on-accent);
+  --control-brand-foreground: var(--wd-accent);
+  --control-brand-foreground-new: var(--wd-accent);
+  --checkbox-background-checked: var(--wd-accent);
+  --checkbox-border-checked: var(--wd-accent);
   --text-link: var(--wd-accent);
   --focus-primary: var(--wd-accent);
   --scrollbar-thin-thumb: color-mix(in srgb, var(--wd-text) 22%, transparent);

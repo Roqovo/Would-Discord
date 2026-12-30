@@ -1,0 +1,404 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+import { writeFileAtomicSync } from "../src/launcher/bootstrap.mjs";
+import { startTlsSplitProxy } from "../src/network/tls-split-proxy.mjs";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+
+function createFakeElement(tag, attrs = {}) {
+    const styleMap = new Map();
+    const classSet = new Set(String(attrs.className || "").split(/\s+/).filter(Boolean));
+    const el = {
+        tagName: tag.toUpperCase(),
+        id: attrs.id || "",
+        get className() { return Array.from(classSet).join(" "); },
+        set className(v) {
+            classSet.clear();
+            String(v || "").split(/\s+/).filter(Boolean).forEach((c) => classSet.add(c));
+        },
+        classList: {
+            add: (...cs) => cs.forEach((c) => classSet.add(c)),
+            remove: (...cs) => cs.forEach((c) => classSet.delete(c)),
+            contains: (c) => classSet.has(c)
+        },
+        textContent: attrs.textContent || "",
+        title: "",
+        dataset: {},
+        attrs: {},
+        children: [],
+        parentElement: null,
+        style: {
+            setProperty: (k, v) => styleMap.set(k, String(v)),
+            getPropertyValue: (k) => styleMap.get(k) || "",
+            removeProperty: (k) => styleMap.delete(k)
+        },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        getAttribute(k) { return this.attrs[k] ?? null; },
+        removeAttribute(k) { delete this.attrs[k]; },
+        appendChild(ch) { ch.parentElement = this; this.children.push(ch); return ch; },
+        insertAdjacentElement(_pos, ch) {
+            if (this.parentElement) {
+                ch.parentElement = this.parentElement;
+                this.parentElement.children.push(ch);
+            }
+        },
+        remove() {
+            if (this.parentElement) {
+                this.parentElement.children = this.parentElement.children.filter((x) => x !== this);
+            }
+        },
+        querySelector(sel) {
+            for (const c of this.children) {
+                if (sel.startsWith(".") && c.classList.contains(sel.slice(1))) return c;
+                if (sel.includes("username_") && c.className.includes("username_")) return c;
+                if (sel.includes("messageContent_") && c.className.includes("messageContent_")) return c;
+                if (sel.includes("contents_") && c.className.includes("contents_")) return c;
+                const nested = c.querySelector(sel);
+                if (nested) return nested;
+            }
+            return null;
+        },
+        querySelectorAll(sel) {
+            const out = [];
+            for (const c of this.children) {
+                if (sel.includes(".wd-ml-del-badge") && c.classList.contains("wd-ml-del-badge")) out.push(c);
+                if (sel.includes(".wd-ml-edit-note") && c.classList.contains("wd-ml-edit-note")) out.push(c);
+                if (sel.includes("[data-wd-deleted]") && c.attrs["data-wd-deleted"]) out.push(c);
+                if (sel.includes("[data-wd-edited]") && c.attrs["data-wd-edited"]) out.push(c);
+                out.push(...c.querySelectorAll(sel));
+            }
+            return out;
+        },
+        cloneNode() {
+            const clone = createFakeElement(this.tagName, { id: this.id, className: this.className, textContent: this.textContent });
+            clone.children = this.children.map((ch) => ch.cloneNode());
+            return clone;
+        },
+        closest(sel) {
+            let cur = this;
+            while (cur) {
+                if (sel.includes("chat-messages-") && cur.id.startsWith("chat-messages-")) return cur;
+                cur = cur.parentElement;
+            }
+            return null;
+        }
+    };
+    return el;
+}
+
+async function testMessageLogger() {
+    const src = fs.readFileSync(path.join(ROOT, "src/plugins/messageLogger/index.js"), "utf8");
+    const rowEl = createFakeElement("li", { id: "chat-messages-100000000000000001-200000000000000002" });
+    rowEl.appendChild(createFakeElement("span", { className: "username_a", textContent: "Alice" }));
+    const contentEl = createFakeElement("div", { id: "message-content-200000000000000002", className: "messageContent_a", textContent: "привет" });
+    rowEl.appendChild(contentEl);
+
+    const head = createFakeElement("head");
+    const body = createFakeElement("body");
+    body.appendChild(rowEl);
+
+    const storeDeleted = [];
+    const subDeleted = [];
+    const loadedBatches = [];
+    const fakeDispatcher = {
+        _interceptors: [() => false],
+        _subscriptions: {},
+        _actionHandlers: {},
+        _currentDispatchActionType: null,
+        addInterceptor(fn) { this._interceptors.push(fn); },
+        subscribe(type, fn) {
+            if (!this._subscriptions[type]) this._subscriptions[type] = new Set();
+            this._subscriptions[type].add(fn);
+        },
+        unsubscribe(type, fn) { this._subscriptions[type]?.delete(fn); },
+        dispatch(action) {
+            for (const fn of this._interceptors) {
+                if (fn(action)) return Promise.resolve();
+            }
+            if (action.type === "MESSAGE_DELETE") storeDeleted.push(action.id);
+            if (action.type === "MESSAGE_DELETE_BULK") storeDeleted.push(...action.ids);
+            if (action.type === "LOAD_MESSAGES_SUCCESS") loadedBatches.push(action.messages.map((m) => m.id));
+            this._subscriptions[action.type]?.forEach((fn) => fn(action));
+            return Promise.resolve();
+        }
+    };
+
+    const decoyDispatcher = {
+        _subscriptions: {},
+        dispatch() {},
+        subscribe() {},
+        unsubscribe() {}
+    };
+
+    const realReqCache = {
+        "10001": {
+            exports: Object.defineProperty({}, "default", {
+                enumerable: true,
+                get() { throw new ReferenceError("TDZ getter"); }
+            })
+        },
+        "10002": { exports: { default: decoyDispatcher } },
+        "73153": { exports: { A: {}, h: fakeDispatcher } }
+    };
+    const tinyLibdiscoreCache = { "999": { exports: {} } };
+
+    // Simulate Discord chaining multiple runtimes where libdiscore is invoked LAST
+    const fakeChunk = {
+        push(entry) {
+            if (entry && entry[2]) {
+                entry[2]({ c: realReqCache });
+                entry[2]({ c: tinyLibdiscoreCache });
+            }
+        }
+    };
+
+    let diskLog = null;
+    const sandbox = {
+        window: null,
+        document: {
+            head,
+            body,
+            documentElement: body,
+            createElement: (tag) => createFakeElement(tag),
+            getElementById: (id) => (id === rowEl.id ? rowEl : id === contentEl.id ? contentEl : null),
+            querySelector: (sel) => (sel.includes("200000000000000002") ? rowEl : null),
+            querySelectorAll: (sel) => (sel.includes('li[id^="chat-messages-"]') ? [rowEl] : body.querySelectorAll(sel)),
+            addEventListener: () => {}
+        },
+        // Simulate discord.com deleting localStorage!
+        localStorage: undefined,
+        WouldDiscord: {
+            getMessageLog: async () => diskLog,
+            saveMessageLog: async (data) => { diskLog = JSON.parse(JSON.stringify(data)); return { ok: true }; }
+        },
+        MutationObserver: class { observe() {} disconnect() {} },
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        BigInt, Symbol, Map, Set, Promise, Date, Object, Array, String, Boolean, RegExp, JSON, console
+    };
+    sandbox.window = sandbox;
+    sandbox.webpackChunkdiscord_app = fakeChunk;
+
+    vm.runInNewContext(src, sandbox);
+    const ml = sandbox.__wdMessageLogger;
+    assert.equal(ml.isHooked(), true, "Must hook real FluxDispatcher across multi-runtime chunk");
+    assert.equal(ml.getStatus().mode, "interceptor", "Must skip decoy dispatcher and select interceptor mode");
+    assert.equal(fakeDispatcher._interceptors.length, 2, "Must prepend interceptor at index 0");
+
+    fakeDispatcher.subscribe("MESSAGE_DELETE", (a) => subDeleted.push(a.id));
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_CREATE",
+        channelId: "100000000000000001",
+        message: {
+            id: "200000000000000002",
+            channel_id: "100000000000000001",
+            content: "привет",
+            timestamp: "2026-12-30T10:00:00.000Z",
+            author: { id: "300000000000000003", username: "alice", global_name: "Alice" }
+        }
+    });
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_DELETE",
+        channelId: "100000000000000001",
+        id: "200000000000000002"
+    });
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_DELETE_BULK",
+        channelId: "100000000000000001",
+        ids: ["200000000000000003", "200000000000000004"]
+    });
+    assert.equal(storeDeleted.length, 0);
+    assert.equal(subDeleted.length, 0);
+    assert.equal(rowEl.getAttribute("data-wd-deleted"), "1");
+    ml.setMarker("⚠");
+    assert.equal(rowEl.querySelector(".wd-ml-del-badge").textContent, "⚠");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(diskLog && diskLog.deleted.length === 3 && diskLog.deletedMarker === "⚠", "Must persist deleted messages & marker via IPC");
+
+    // Simulate reload with localStorage still undefined
+    ml.stop();
+    assert.equal(fakeDispatcher._interceptors.length, 1, "stop() must remove only our interceptor");
+
+    vm.runInNewContext(src, sandbox);
+    const ml2 = sandbox.__wdMessageLogger;
+    // Change marker before async disk load finishes -> must NOT be overwritten
+    ml2.setMarker("⊘");
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(ml2.getMarker(), "⊘", "User marker change during boot must win over async disk value");
+    assert.equal(ml2.getDeleted().length, 3, "Disk records must hydrate after restart without localStorage");
+
+    // Descending reload reinjection
+    fakeDispatcher.dispatch({
+        type: "LOAD_MESSAGES_SUCCESS",
+        channelId: "100000000000000001",
+        isBefore: false,
+        isAfter: false,
+        messages: [
+            { id: "200000000000000009", channel_id: "100000000000000001", content: "new" },
+            { id: "200000000000000001", channel_id: "100000000000000001", content: "old" }
+        ]
+    });
+    assert.deepEqual(loadedBatches[0], ["200000000000000009", "200000000000000004", "200000000000000003", "200000000000000002", "200000000000000001"]);
+
+    // Ascending reload reinjection
+    fakeDispatcher.dispatch({
+        type: "LOAD_MESSAGES_SUCCESS",
+        channelId: "100000000000000001",
+        isBefore: false,
+        isAfter: false,
+        messages: [
+            { id: "200000000000000001", channel_id: "100000000000000001", content: "old" },
+            { id: "200000000000000009", channel_id: "100000000000000001", content: "new" }
+        ]
+    });
+    assert.deepEqual(loadedBatches[1], ["200000000000000001", "200000000000000002", "200000000000000003", "200000000000000004", "200000000000000009"]);
+    ml2.stop();
+    console.log("[PASS] messageLogger (multi-runtime, decoy skip, IPC without localStorage, reinject asc/desc)");
+}
+
+async function testProfileStyle() {
+    const src = fs.readFileSync(path.join(ROOT, "src/plugins/profileStyle/index.js"), "utf8");
+    const docEl = createFakeElement("html");
+    const head = createFakeElement("head");
+    const body = createFakeElement("body");
+    let diskCfg = {
+        enabled: true,
+        theme: "viceCity",
+        accentColor: "#19e3ff",
+        showRegDate: true,
+        users: { "@me": { frame: "gold", shape: "diamond" } }
+    };
+    let resetCalled = false;
+
+    const fakeUserStore = {
+        getCurrentUser: () => ({ id: "444444444444444444" }),
+        getUser: () => null
+    };
+    const fakeChunk = {
+        push(entry) {
+            if (entry && entry[2]) {
+                entry[2]({ c: { "1": { exports: { default: fakeUserStore } } } });
+                entry[2]({ c: {} });
+            }
+        }
+    };
+
+    const sandbox = {
+        window: null,
+        location: { pathname: "/channels/@me" },
+        document: {
+            head,
+            body,
+            documentElement: docEl,
+            createElement: (tag) => createFakeElement(tag),
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            addEventListener: () => {},
+            removeEventListener: () => {}
+        },
+        localStorage: undefined,
+        WouldDiscord: {
+            getProfileStyle: async () => diskCfg,
+            saveProfileStyle: async (c) => { diskCfg = JSON.parse(JSON.stringify(c)); return { ok: true }; },
+            resetProfileStyle: async () => { resetCalled = true; diskCfg = null; return { ok: true }; },
+            getInstallMeta: async () => ({ earlyAdopter: true, firstSeenAt: "2026-12-01T00:00:00Z", deadline: "2027-01-31" }),
+            getBadgeRegistry: async () => ({ remoteUrl: "", badges: [], userStyles: {} })
+        },
+        MutationObserver: class { observe() {} disconnect() {} },
+        requestAnimationFrame: (fn) => fn(),
+        setTimeout, clearTimeout, setInterval, clearInterval,
+        BigInt, Symbol, Map, Set, Promise, Date, Object, Array, String, Boolean, RegExp, JSON, Number, URL, console
+    };
+    sandbox.window = sandbox;
+    sandbox.webpackChunkdiscord_app = fakeChunk;
+
+    vm.runInNewContext(src, sandbox);
+    await new Promise((r) => setTimeout(r, 30));
+    const ps = sandbox.__wdProfileStyle;
+    assert.equal(docEl.dataset.wdTheme, "viceCity", "Must hydrate theme from IPC disk storage without localStorage");
+    assert.equal(docEl.style.getPropertyValue("--wd-accent"), "#19e3ff", "Must hydrate accent color from IPC");
+    assert.equal(ps.getMyId(), "444444444444444444", "Must detect current Discord user ID from webpack UserStore");
+
+    ps.setTheme("liquidGlass");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(diskCfg.theme, "liquidGlass", "setTheme must persist to IPC disk storage");
+
+    ps.resetConfig();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(resetCalled, true, "resetConfig must call resetProfileStyle IPC");
+    assert.equal(docEl.dataset.wdTheme, "material3", "resetConfig must restore material3 theme");
+    ps.stop();
+    console.log("[PASS] profileStyle (IPC without localStorage, UserStore ID, setTheme, resetConfig)");
+}
+
+async function testPluginManager() {
+    const src = fs.readFileSync(path.join(ROOT, "src/plugins/pluginManager/index.js"), "utf8");
+    const body = createFakeElement("body");
+    let diskPlugins = [{ id: "usr_1", name: "Demo", enabled: true, code: "return { stop() {} };" }];
+    const sandbox = {
+        window: null,
+        document: { body, addEventListener: () => {} },
+        localStorage: undefined,
+        WouldDiscord: {
+            getUserPlugins: async () => diskPlugins,
+            saveUserPlugins: async (list) => { diskPlugins = list; return list; }
+        },
+        TextEncoder,
+        Object, Array, String, Boolean, JSON, Date, Math, Promise, console
+    };
+    sandbox.window = sandbox;
+
+    vm.runInNewContext(src, sandbox);
+    await new Promise((r) => setTimeout(r, 20));
+    const pm = sandbox.__wdPluginManager;
+    assert.equal(pm.list().length, 1, "Must load plugins from IPC when localStorage is undefined");
+    pm.remove("usr_1");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(diskPlugins.length, 0, "Removing last plugin must persist empty array to disk");
+
+    // Re-init with empty disk list should stay empty
+    vm.runInNewContext(src, sandbox);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(sandbox.__wdPluginManager.list().length, 0, "Empty disk list must clear plugins cleanly");
+    console.log("[PASS] pluginManager (IPC without localStorage, empty-list sync)");
+}
+
+async function testAtomicWriteAndProxyHardening() {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wd-atomic-"));
+    try {
+        const target = path.join(tmpDir, "state.json");
+        writeFileAtomicSync(target, JSON.stringify({ ok: 1 }));
+        writeFileAtomicSync(target, JSON.stringify({ ok: 2 }));
+        assert.deepEqual(JSON.parse(fs.readFileSync(target, "utf8")), { ok: 2 });
+        const leftovers = fs.readdirSync(tmpDir).filter((n) => n.includes(".tmp."));
+        assert.equal(leftovers.length, 0, "Atomic write must leave no temp files");
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    const proxy = await startTlsSplitProxy({ splitAllHttps: false });
+    try {
+        const badRes = await new Promise((resolve, reject) => {
+            const sock = net.createConnection({ host: "127.0.0.1", port: proxy.port }, () => {
+                sock.write("CONNECT bad host:443 HTTP/1.1\r\nHost: bad\r\n\r\n");
+            });
+            let data = "";
+            sock.on("data", (c) => { data += c.toString("utf8"); });
+            sock.on("end", () => resolve(data.split("\r\n")[0]));
+            sock.on("error", reject);
+        });
+        assert.match(badRes, /^HTTP\/1\.1 400/, `Expected 400 for malformed CONNECT host, got: ${badRes}`);
+    } finally {
+        await proxy.close();
+    }
+    console.log("[PASS] atomic write helper & TLS proxy CONNECT validation");
+}
+
+await testMessageLogger();
+await testProfileStyle();
+await testPluginManager();
+await testAtomicWriteAndProxyHardening();
+console.log("[PASS] All plugin & persistence tests passed!");

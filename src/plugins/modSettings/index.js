@@ -321,17 +321,25 @@
       try { return ms ? new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : ''; } catch (e) { return ''; }
     };
     var deletedListHtml = mlDeleted.length
-      ? mlDeleted.slice(0, 30).map(function (r) {
-          return '<div class="wd-ms-item" style="flex-direction:column;align-items:flex-start;gap:3px">' +
-            '<div style="font-size:11px;color:#ff8a95"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.deletedAtMs)) + '</div>' +
+      ? mlDeleted.slice(0, 50).map(function (r) {
+          var searchTxt = (String(r.authorName || '') + ' ' + String(r.content || '')).toLowerCase();
+          return '<div class="wd-ms-item" data-wd-log-item="1" data-wd-log-q="' + escHtml(searchTxt) + '" style="flex-direction:column;align-items:flex-start;gap:4px">' +
+            '<div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+              '<span style="font-size:11px;color:#ff8a95"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.deletedAtMs)) + '</span>' +
+              '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-copy-text="' + escHtml(r.content || '') + '" style="padding:2px 8px;font-size:10px">Копировать</button>' +
+            '</div>' +
             '<div style="font-size:12px;word-break:break-word;white-space:pre-wrap">' + escHtml(r.content || '[пусто]') + '</div>' +
           '</div>';
         }).join('')
       : '<div style="font-size:12px;color:var(--text-muted,#b8a9ac)">Удалённых сообщений пока нет.</div>';
     var editedListHtml = mlEdits.length
-      ? mlEdits.slice(0, 30).map(function (r) {
-          return '<div class="wd-ms-item" style="flex-direction:column;align-items:flex-start;gap:3px">' +
-            '<div style="font-size:11px;color:#ffd54a"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.editedAtMs)) + '</div>' +
+      ? mlEdits.slice(0, 50).map(function (r) {
+          var searchTxt = (String(r.authorName || '') + ' ' + String(r.oldContent || '') + ' ' + String(r.newContent || '')).toLowerCase();
+          return '<div class="wd-ms-item" data-wd-log-item="1" data-wd-log-q="' + escHtml(searchTxt) + '" style="flex-direction:column;align-items:flex-start;gap:4px">' +
+            '<div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+              '<span style="font-size:11px;color:#ffd54a"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.editedAtMs)) + '</span>' +
+              '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-copy-text="' + escHtml(r.oldContent || '') + '" style="padding:2px 8px;font-size:10px">Копир. «Было»</button>' +
+            '</div>' +
             '<div style="font-size:11px;color:#ff8a95;word-break:break-word">Было: ' + escHtml(r.oldContent) + '</div>' +
             '<div style="font-size:12px;word-break:break-word">Стало: ' + escHtml(r.newContent) + '</div>' +
           '</div>';
@@ -355,14 +363,18 @@
           '<h3>Логи сообщений (Anti-Delete + Anti-Edit)</h3>' +
           '<div class="wd-ms-row"><span>Сохранять удалённые и изменённые сообщения</span><input id="wdMsgLogEn" type="checkbox"' + (mlEnabled ? ' checked' : '') + '></div>' +
           '<div class="wd-ms-row"><span>Знак удалённого сообщения в чате</span><select id="wdMsgLogMarker">' + mlMarkerOpts + '</select></div>' +
-          '<div class="wd-ms-row" style="justify-content:space-between;margin-top:8px">' +
-            '<span style="font-size:11px;color:' + (mlHooked ? '#8dd1b0' : '#f4c974') + '">' + (mlHooked ? 'Перехват активен' + escHtml(mlModeLabel) + ' · удалённые остаются в чате' : 'Ожидание подключения к Discord...') + '</span>' +
-            '<button id="wdMsgLogClear" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Очистить логи</button>' +
+          '<div class="wd-ms-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;margin-top:8px">' +
+            '<span id="wdMsgLogStatus" style="font-size:11px;color:' + (mlHooked ? '#8dd1b0' : '#f4c974') + '">' + (mlHooked ? 'Перехват активен' + escHtml(mlModeLabel) + ' · удалённые остаются в чате' : 'Ожидание подключения к Discord...') + '</span>' +
+            '<div style="display:flex;gap:6px">' +
+              '<button id="wdMsgLogExport" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Экспорт JSON</button>' +
+              '<button id="wdMsgLogClear" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Очистить логи</button>' +
+            '</div>' +
           '</div>' +
-          '<div style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ff8a95">Удалённые (' + mlDeleted.length + ')</div>' +
-          '<div class="wd-ms-list" style="max-height:170px;overflow-y:auto">' + deletedListHtml + '</div>' +
-          '<div style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ffd54a">Изменённые (' + mlEdits.length + ')</div>' +
-          '<div class="wd-ms-list" style="max-height:170px;overflow-y:auto">' + editedListHtml + '</div>' +
+          '<div class="wd-ms-row"><input id="wdMsgLogSearch" type="text" placeholder="Поиск по автору или тексту..." style="width:100%"></div>' +
+          '<div id="wdMsgLogDelCount" style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ff8a95">Удалённые (' + mlDeleted.length + ')</div>' +
+          '<div class="wd-ms-list" style="max-height:190px;overflow-y:auto">' + deletedListHtml + '</div>' +
+          '<div id="wdMsgLogEditCount" style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ffd54a">Изменённые (' + mlEdits.length + ')</div>' +
+          '<div class="wd-ms-list" style="max-height:190px;overflow-y:auto">' + editedListHtml + '</div>' +
         '</div>'
       : '';
 
@@ -435,7 +447,7 @@
         '<div class="wd-ms-list">' + pluginsListHtml + '</div>' +
       '</div>' +
       '<div class="wd-ms-foot">' +
-        '<span>' + (proxyPort ? 'TLS+DoH порт ' + proxyPort : (wd && wd.platform === 'android' ? 'Android Мод' : 'Хоткей: Ctrl+Shift+M')) + '</span>' +
+        '<span>' + (wd && wd.version ? 'v' + escHtml(wd.version) + ' · ' : '') + (proxyPort ? 'TLS+DoH порт ' + proxyPort : (wd && wd.platform === 'android' ? 'Android Мод' : 'Хоткей: Ctrl+Shift+M')) + '</span>' +
         '<div style="display:flex;gap:8px;align-items:center">' +
           ownerBtnHtml +
           '<button id="wdResetBtn" type="button" class="wd-ms-btn wd-ms-btn-sec">Сбросить</button>' +
@@ -526,9 +538,20 @@
     var ownerBtn = box.querySelector('#wdOwnerBtn');
     if (ownerBtn) ownerBtn.addEventListener('click', openOwnerPanel);
     box.querySelector('#wdResetBtn').addEventListener('click', function () {
-      try { localStorage.removeItem('wd.profileStyle.config'); localStorage.removeItem('wd.theme'); } catch (e) {}
+      try {
+        if (typeof window.localStorage !== 'undefined' && window.localStorage) {
+          window.localStorage.removeItem('wd.profileStyle.config');
+          window.localStorage.removeItem('wd.theme');
+        }
+      } catch (e) {}
       var p = getPS();
-      if (p) { p.setTheme('material3'); p.stop(); p.start(); }
+      if (p && typeof p.resetConfig === 'function') {
+        p.resetConfig();
+      } else if (p) {
+        p.setTheme('material3');
+        p.stop();
+        p.start();
+      }
       refreshView();
     });
 
@@ -560,6 +583,48 @@
         refreshView();
       });
     }
+    var msgLogExport = box.querySelector('#wdMsgLogExport');
+    if (msgLogExport && ml) {
+      msgLogExport.addEventListener('click', function () {
+        try {
+          var dump = {
+            exportedAt: new Date().toISOString(),
+            deleted: typeof ml.getDeleted === 'function' ? ml.getDeleted() : [],
+            edits: typeof ml.getEdits === 'function' ? ml.getEdits() : []
+          };
+          var blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
+          var url = URL.createObjectURL(blob);
+          var link = document.createElement('a');
+          link.href = url;
+          link.download = 'would-discord-logs.json';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+        } catch (e) {}
+      });
+    }
+    var msgLogSearch = box.querySelector('#wdMsgLogSearch');
+    if (msgLogSearch) {
+      msgLogSearch.addEventListener('input', function () {
+        var q = (msgLogSearch.value || '').trim().toLowerCase();
+        box.querySelectorAll('[data-wd-log-item]').forEach(function (item) {
+          var hay = item.getAttribute('data-wd-log-q') || '';
+          item.style.display = (!q || hay.indexOf(q) !== -1) ? '' : 'none';
+        });
+      });
+    }
+    box.querySelectorAll('[data-wd-copy-text]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var text = btn.getAttribute('data-wd-copy-text') || '';
+        try {
+          navigator.clipboard.writeText(text);
+          var orig = btn.textContent;
+          btn.textContent = 'Скопировано!';
+          setTimeout(function () { btn.textContent = orig; }, 1200);
+        } catch (e) {}
+      });
+    });
     var bannerUrlInput = box.querySelector('#wdBannerUrl');
     if (bannerUrlInput) {
       bannerUrlInput.addEventListener('change', applyChanges);
@@ -1069,6 +1134,7 @@
       btn.addEventListener('click', async function () {
         if (!ps) return;
         var uid = btn.getAttribute('data-del-uid');
+        if (!uid || BAD_KEYS[uid]) return;
         var updated = ps.getConfig();
         if (updated.users) delete updated.users[uid];
         ps.setConfig(updated);

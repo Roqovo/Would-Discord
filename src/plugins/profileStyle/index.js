@@ -59,16 +59,12 @@
 
   /* ---------- конфиг ---------- */
   function bridge() { return window.WouldDiscord || null; }
+  function hasLocalStorage() {
+    try { return typeof window.localStorage !== 'undefined' && Boolean(window.localStorage); } catch (e) { return false; }
+  }
+  var userModifiedConfig = false;
 
-  function loadConfig() {
-    var saved = null;
-    try {
-      var b = bridge();
-      if (b && b.settings && typeof b.settings.get === 'function') saved = b.settings.get('profileStyle');
-    } catch (e) {}
-    if (!saved) {
-      try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) {}
-    }
+  function sanitizeLoadedConfig(saved) {
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
       saved = null;
     }
@@ -82,12 +78,50 @@
     return clean;
   }
 
+  function loadConfig() {
+    var saved = null;
+    try {
+      var b = bridge();
+      if (b && b.settings && typeof b.settings.get === 'function') saved = b.settings.get('profileStyle');
+    } catch (e) {}
+    if (!saved && hasLocalStorage()) {
+      try { saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) {}
+    }
+    return sanitizeLoadedConfig(saved);
+  }
+
   function persist(cfg) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch (e) {}
+    if (hasLocalStorage()) {
+      try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch (e) {}
+    }
     try {
       var b = bridge();
       if (b && b.settings && typeof b.settings.set === 'function') b.settings.set('profileStyle', cfg);
+      if (b && typeof b.saveProfileStyle === 'function') {
+        Promise.resolve(b.saveProfileStyle(cfg)).catch(function () {});
+      }
     } catch (e) {}
+  }
+
+  function resetConfig() {
+    userModifiedConfig = true;
+    config = sanitizeLoadedConfig(null);
+    if (hasLocalStorage()) {
+      try {
+        window.localStorage.removeItem(STORAGE_KEY);
+        window.localStorage.removeItem(THEME_KEY);
+      } catch (e) {}
+    }
+    try {
+      var b = bridge();
+      if (b && typeof b.resetProfileStyle === 'function') {
+        Promise.resolve(b.resetProfileStyle()).catch(function () {});
+      }
+    } catch (e) {}
+    setTheme('material3', true);
+    stop();
+    start(true);
+    return config;
   }
 
   var config = loadConfig();
@@ -121,6 +155,21 @@
           var prevReg = JSON.stringify(registry);
           registry = reg;
           if (running && JSON.stringify(reg) !== prevReg) { stop(); start(true); }
+        }
+      }).catch(function () {});
+    }
+    if (typeof b.getProfileStyle === 'function' && !userModifiedConfig) {
+      b.getProfileStyle().then(function (diskCfg) {
+        if (!diskCfg || userModifiedConfig) return;
+        var nextCfg = sanitizeLoadedConfig(diskCfg);
+        var prevCfg = JSON.stringify(config);
+        if (JSON.stringify(nextCfg) !== prevCfg) {
+          config = nextCfg;
+          if (running) {
+            stop();
+            start(true);
+            setTheme(config.theme, true);
+          }
         }
       }).catch(function () {});
     }
@@ -270,8 +319,9 @@
   }
 
   function idFromStorage() {
+    if (!hasLocalStorage()) return null;
     try {
-      var raw = localStorage.getItem('user_id_cache');
+      var raw = window.localStorage.getItem('user_id_cache');
       if (raw) {
         var parsed = JSON.parse(raw);
         if (parsed && /^\d{15,22}$/.test(String(parsed))) return String(parsed);
@@ -280,27 +330,68 @@
     return null;
   }
 
+  function safeReadProp(obj, key) {
+    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return undefined;
+    try { return obj[key]; } catch (e) { return undefined; }
+  }
+
+  function idFromWebpack() {
+    try {
+      var chunk = window.webpackChunkdiscord_app;
+      if (!chunk || typeof chunk.push !== 'function') return null;
+      var reqs = [];
+      chunk.push([[Symbol('wd_ps_uid')], {}, function (r) { if (r && r.c) reqs.push(r); }]);
+      if (!reqs.length) return null;
+      reqs.sort(function (a, b) { return Object.keys(b.c).length - Object.keys(a.c).length; });
+      var candKeys = ['default', 'A', 'Z', 'ZP'];
+      for (var ri = 0; ri < reqs.length; ri++) {
+        var mods = reqs[ri].c;
+        var keys = Object.keys(mods);
+        for (var k = 0; k < keys.length; k++) {
+          var exp = safeReadProp(mods[keys[k]], 'exports');
+          if (!exp || (typeof exp !== 'object' && typeof exp !== 'function')) continue;
+          var targets = [exp];
+          for (var ci = 0; ci < candKeys.length; ci++) {
+            var cv = safeReadProp(exp, candKeys[ci]);
+            if (cv) targets.push(cv);
+          }
+          for (var ti = 0; ti < targets.length; ti++) {
+            var t = targets[ti];
+            if (t && typeof safeReadProp(t, 'getCurrentUser') === 'function' && typeof safeReadProp(t, 'getUser') === 'function') {
+              var u = null;
+              try { u = t.getCurrentUser(); } catch (e) {}
+              if (u && u.id && /^\d{15,22}$/.test(String(u.id))) return String(u.id);
+            }
+          }
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
   function detectMyId() {
     var pathName = (location && location.pathname) || '';
-    var panel = document.querySelector('[class*="panels_"]');
-    if (!panel || pathName.indexOf('/login') === 0 || pathName.indexOf('/register') === 0) {
+    if (pathName.indexOf('/login') === 0 || pathName.indexOf('/register') === 0) {
       myId = null;
       return;
     }
-    var img = panel.querySelector('img[src*="/avatars/"]');
-    if (img) myId = idFromSrc(img.getAttribute('src')) || myId;
-    if (!myId) {
-      var panelUid = panel.querySelector('[data-user-id]');
-      myId = (panelUid && panelUid.getAttribute('data-user-id')) || idFromReact(panel) || myId;
+    var panel = document.querySelector('[class*="panels_"]');
+    if (panel) {
+      var img = panel.querySelector('img[src*="/avatars/"]');
+      if (img) myId = idFromSrc(img.getAttribute('src')) || myId;
       if (!myId) {
-        var inner = panel.querySelectorAll('[class*="avatarWrapper_"], [class*="nameTag_"], [class*="panelTitleContainer_"]');
-        for (var i = 0; i < inner.length && !myId; i++) {
-          myId = idFromReact(inner[i]);
+        var panelUid = panel.querySelector('[data-user-id]');
+        myId = (panelUid && panelUid.getAttribute('data-user-id')) || idFromReact(panel) || myId;
+        if (!myId) {
+          var inner = panel.querySelectorAll('[class*="avatarWrapper_"], [class*="nameTag_"], [class*="panelTitleContainer_"]');
+          for (var i = 0; i < inner.length && !myId; i++) {
+            myId = idFromReact(inner[i]);
+          }
         }
       }
     }
     if (!myId) {
-      myId = idFromStorage() || myId;
+      myId = idFromWebpack() || idFromStorage() || myId;
     }
   }
 
@@ -693,20 +784,29 @@
       });
     }
   }
-  function setTheme(name) {
+  function setTheme(name, skipPersist) {
     var root = document.documentElement;
-    if (!name || name === 'off') { delete root.dataset.wdTheme; }
-    else root.dataset.wdTheme = name;
-    try { localStorage.setItem(THEME_KEY, name || 'off'); } catch (e) {}
+    var next = (!name || name === 'off') ? 'off' : String(name);
+    if (next === 'off') { delete root.dataset.wdTheme; }
+    else root.dataset.wdTheme = next;
+    config.theme = next;
+    if (hasLocalStorage()) {
+      try { window.localStorage.setItem(THEME_KEY, next); } catch (e) {}
+    }
+    if (!skipPersist) {
+      userModifiedConfig = true;
+      persist(config);
+    }
     applyAccentColor(config.accentColor);
   }
   function initTheme() {
-    if (!document.documentElement.dataset.wdTheme) {
-      var saved = null;
-      try { saved = localStorage.getItem(THEME_KEY); } catch (e) {}
-      var name = saved || config.theme;
-      if (name && name !== 'off') document.documentElement.dataset.wdTheme = name;
+    var saved = null;
+    if (hasLocalStorage()) {
+      try { saved = window.localStorage.getItem(THEME_KEY); } catch (e) {}
     }
+    var name = config.theme || saved;
+    if (name && name !== 'off') document.documentElement.dataset.wdTheme = name;
+    else if (name === 'off') delete document.documentElement.dataset.wdTheme;
     applyAccentColor(config.accentColor);
   }
 
@@ -746,6 +846,7 @@
   }
 
   function setConfig(patch) {
+    userModifiedConfig = true;
     config = Object.assign({}, config, patch || {});
     persist(config);
     // перерисовать всё с новыми настройками, не сбрасывая config в памяти
@@ -787,6 +888,7 @@
     },
     getConfig: function () { return JSON.parse(JSON.stringify(config)); },
     setConfig: setConfig,
+    resetConfig: resetConfig,
     setTheme: setTheme,
     frames: Object.keys(FRAMES),
     shapes: SHAPES.slice()

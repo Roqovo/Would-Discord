@@ -29,6 +29,7 @@ jobs:
         run: |
           npm run typecheck
           node tests/network.test.mjs
+          node tests/plugins.test.mjs
 
       - name: Build Windows installer
         env:

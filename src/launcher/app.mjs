@@ -28,7 +28,15 @@ function broadcastLog(msg) {
     console.log(`[Would Discord] ${line}`);
     const payload = `data: ${JSON.stringify(line)}\n\n`;
     for (const res of logClients) {
-        if (!res.writableEnded) res.write(payload);
+        if (res.writableEnded || res.destroyed) {
+            logClients.delete(res);
+            continue;
+        }
+        try {
+            res.write(payload);
+        } catch {
+            logClients.delete(res);
+        }
     }
 }
 
@@ -37,6 +45,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
     "mode",
     "proxyMode",
     "dohProvider",
+    "tlsSplitMode",
     "zapretStrategy",
     "discordChannel",
     "autoLaunch",
@@ -82,16 +91,20 @@ function readJsonBody(req) {
                 const validStrategies = new Set(ZAPRET_STRATEGIES.map((s) => s.id));
                 const validModes = new Set(["auto", "builtin_tls", "zapret"]);
                 const validDoh = new Set(["cloudflare", "google", "quad9", "off"]);
+                const validTlsModes = new Set(["sni_record", "multi_record"]);
                 const validChannels = new Set(["auto", "Discord", "DiscordPTB", "DiscordCanary"]);
                 const sanitized = {};
-                if (Object.prototype.hasOwnProperty.call(parsed, "mode") && validModes.has(parsed.mode)) {
+                if (ALLOWED_SETTINGS_KEYS.has("mode") && Object.prototype.hasOwnProperty.call(parsed, "mode") && validModes.has(parsed.mode)) {
                     sanitized.mode = parsed.mode;
                 }
-                if (Object.prototype.hasOwnProperty.call(parsed, "proxyMode") && validModes.has(parsed.proxyMode)) {
+                if (ALLOWED_SETTINGS_KEYS.has("proxyMode") && Object.prototype.hasOwnProperty.call(parsed, "proxyMode") && validModes.has(parsed.proxyMode)) {
                     sanitized.proxyMode = parsed.proxyMode;
                 }
-                if (Object.prototype.hasOwnProperty.call(parsed, "dohProvider") && validDoh.has(parsed.dohProvider)) {
+                if (ALLOWED_SETTINGS_KEYS.has("dohProvider") && Object.prototype.hasOwnProperty.call(parsed, "dohProvider") && validDoh.has(parsed.dohProvider)) {
                     sanitized.dohProvider = parsed.dohProvider;
+                }
+                if (ALLOWED_SETTINGS_KEYS.has("tlsSplitMode") && Object.prototype.hasOwnProperty.call(parsed, "tlsSplitMode") && validTlsModes.has(parsed.tlsSplitMode)) {
+                    sanitized.tlsSplitMode = parsed.tlsSplitMode;
                 }
                 if (Object.prototype.hasOwnProperty.call(parsed, "zapretStrategy") && validStrategies.has(parsed.zapretStrategy)) {
                     sanitized.zapretStrategy = parsed.zapretStrategy;

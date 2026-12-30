@@ -29,7 +29,7 @@ function parseConnectTarget(rawTarget) {
         }
     }
 
-    if (!host || !/^\d{1,5}$/.test(portStr)) return null;
+    if (!host || /[\s\x00-\x1f\x7f]/.test(host) || !/^\d{1,5}$/.test(portStr)) return null;
     const port = Number(portStr);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
     return { host, port };
@@ -219,8 +219,21 @@ function forwardWithTlsSplit(clientSocket, upstreamSocket, head, splitMode = "sn
 
         const writeSequence = (chunks, trailingRest, delayMs) => {
             let idx = 0;
+            let delayTimer = null;
+            const clearDelay = () => {
+                if (delayTimer) {
+                    clearTimeout(delayTimer);
+                    delayTimer = null;
+                }
+            };
+            clientSocket.once("close", clearDelay);
+            upstreamSocket.once("close", clearDelay);
             const next = () => {
-                if (upstreamSocket.destroyed) return;
+                delayTimer = null;
+                if (upstreamSocket.destroyed || clientSocket.destroyed) {
+                    clearDelay();
+                    return;
+                }
                 if (idx >= chunks.length) {
                     if (trailingRest && trailingRest.length > 0 && !upstreamSocket.destroyed) {
                         upstreamSocket.write(trailingRest);
@@ -234,8 +247,11 @@ function forwardWithTlsSplit(clientSocket, upstreamSocket, head, splitMode = "sn
                 }
                 const chunk = chunks[idx++];
                 upstreamSocket.write(chunk, () => {
-                    if (idx < chunks.length) setTimeout(next, delayMs);
-                    else next();
+                    if (idx < chunks.length && !upstreamSocket.destroyed && !clientSocket.destroyed) {
+                        delayTimer = setTimeout(next, delayMs);
+                    } else {
+                        next();
+                    }
                 });
             };
             next();
@@ -277,6 +293,12 @@ export async function startTlsSplitProxy(options = {}) {
     const server = http.createServer((req, res) => {
         res.writeHead(405, { "content-type": "text/plain" });
         res.end("Would Discord CONNECT proxy only");
+    });
+
+    server.on("clientError", (_err, sock) => {
+        if (sock && !sock.destroyed && sock.writable) {
+            sock.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+        }
     });
 
     server.on("connect", async (req, clientSocket, head) => {

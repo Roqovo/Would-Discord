@@ -7,24 +7,35 @@
   var STORAGE_KEY = 'wd.userPlugins';
   var plugins = [];
   var runtimes = {}; // id -> { stop?: fn, error?: string }
+  var userModified = false;
 
   function bridge() { return window.WouldDiscord || null; }
+  function hasLocalStorage() {
+    try { return typeof window.localStorage !== 'undefined' && Boolean(window.localStorage); } catch (e) { return false; }
+  }
 
   function readLocal() {
+    if (!hasLocalStorage()) return [];
     try {
-      var raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+      var raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '[]');
       return Array.isArray(raw) ? raw : [];
     } catch (e) {
       return [];
     }
   }
 
+  function writeLocal(list) {
+    if (!hasLocalStorage()) return;
+    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+
   function persist(list) {
+    userModified = true;
     plugins = Array.isArray(list) ? list : [];
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(plugins)); } catch (e) {}
+    writeLocal(plugins);
     var b = bridge();
     if (b && typeof b.saveUserPlugins === 'function') {
-      b.saveUserPlugins(plugins).catch(function () {});
+      Promise.resolve(b.saveUserPlugins(plugins)).catch(function () {});
     }
   }
 
@@ -72,12 +83,12 @@
     syncAll();
     var b = bridge();
     if (b && typeof b.getUserPlugins === 'function') {
-      b.getUserPlugins().then(function (diskList) {
-        if (!Array.isArray(diskList) || !diskList.length) return;
+      Promise.resolve(b.getUserPlugins()).then(function (diskList) {
+        if (!Array.isArray(diskList) || userModified) return;
         if (JSON.stringify(diskList) !== JSON.stringify(plugins)) {
           Object.keys(runtimes).forEach(stopRuntime);
           plugins = diskList;
-          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(plugins)); } catch (e) {}
+          writeLocal(plugins);
           syncAll();
         }
       }).catch(function () {});

@@ -36,6 +36,8 @@
   var wrappedDispatch = null;
   var subscribed = false;
   var running = false;
+  var markerChangedByUser = false;
+  var enabledChangedByUser = false;
   var listeners = new Set();
 
   var msgCache = new Map();       // messageId -> { channelId, authorName, content, raw }
@@ -129,8 +131,10 @@
 
   function applyLoadedState(raw, mergeOnly) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
-    if (!mergeOnly) {
+    if (!enabledChangedByUser) {
       state.enabled = raw.enabled !== false;
+    }
+    if (!markerChangedByUser) {
       state.deletedMarker = clampStr(raw.deletedMarker || DEFAULT_MARKER, 12) || DEFAULT_MARKER;
     }
     var loadedIds = Array.isArray(raw.deletedIds)
@@ -746,12 +750,14 @@
     stop: stop,
     isEnabled: function () { return Boolean(state.enabled); },
     setEnabled: function (val) {
+      enabledChangedByUser = true;
       state.enabled = Boolean(val);
       persistState();
     },
     markers: DELETED_MARKERS.slice(),
     getMarker: function () { return state.deletedMarker || DEFAULT_MARKER; },
     setMarker: function (val) {
+      markerChangedByUser = true;
       state.deletedMarker = clampStr(val || DEFAULT_MARKER, 12) || DEFAULT_MARKER;
       document.querySelectorAll('.wd-ml-del-badge').forEach(function (el) {
         el.textContent = state.deletedMarker;

@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer } = require("electron");
  * voice UDP bypass controls, badge registry, and local Owner Panel authentication.
  */
 contextBridge.exposeInMainWorld("WouldDiscord", {
-    version: "0.6.5",
+    version: "0.7.1",
     platform: "desktop",
     getMods: () => ipcRenderer.invoke("would:get-mods"),
     getProxyPort: () => ipcRenderer.invoke("would:get-proxy-port"),
@@ -29,6 +29,9 @@ contextBridge.exposeInMainWorld("WouldDiscord", {
     saveUserPlugins: (list) => ipcRenderer.invoke("would:save-user-plugins", list),
     getMessageLog: () => ipcRenderer.invoke("would:get-message-log"),
     saveMessageLog: (data) => ipcRenderer.invoke("would:save-message-log", data),
+    getProfileStyle: () => ipcRenderer.invoke("would:get-profile-style"),
+    saveProfileStyle: (cfg) => ipcRenderer.invoke("would:save-profile-style", cfg),
+    resetProfileStyle: () => ipcRenderer.invoke("would:reset-profile-style"),
     openExternal: (url) => ipcRenderer.invoke("would:open-external", url)
 });
 

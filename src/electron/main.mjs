@@ -9,7 +9,8 @@ import {
     ensureZapretInstalled,
     findZapretBinDir,
     loadUserSettings,
-    saveUserSettings
+    saveUserSettings,
+    writeFileAtomicSync
 } from "../launcher/bootstrap.mjs";
 import { isZapretAlive, startZapretWatcher } from "../launcher/launcher.mjs";
 import { isDiscordHost, resolveHost } from "../network/doh-resolver.mjs";
@@ -32,7 +33,9 @@ const APP_ICON_DEFS = [
 ];
 const USER_PLUGINS_FILE = path.join(APP_DATA_DIR, "user-plugins.json");
 const MESSAGE_LOG_FILE = path.join(APP_DATA_DIR, "message-logger.json");
+const PROFILE_STYLE_FILE = path.join(APP_DATA_DIR, "profile-style.json");
 const MAX_MESSAGE_LOG_BYTES = 2 * 1024 * 1024;
+const MAX_PROFILE_STYLE_BYTES = 256 * 1024;
 
 function resolveAppIconPath(iconId) {
     const clean = APP_ICON_DEFS.some((x) => x.id === iconId) ? iconId : "would-red";
@@ -123,8 +126,7 @@ function ensureInstallMeta() {
         earlyAdopter: now < EARLY_ADOPTER_DEADLINE_MS,
         deadline: "2027-01-31"
     };
-    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
-    fs.writeFileSync(INSTALL_META_FILE, JSON.stringify(meta, null, 2), "utf8");
+    writeFileAtomicSync(INSTALL_META_FILE, JSON.stringify(meta, null, 2));
     return meta;
 }
 
@@ -275,8 +277,7 @@ async function refreshRemoteBadgeRegistry() {
         if (Buffer.byteLength(text, "utf8") > MAX_REMOTE_REGISTRY_BYTES) return current;
         const remote = sanitizeBadgeRegistry(JSON.parse(text));
         if (remote.badges.length > 0 || Object.keys(remote.userStyles).length > 0) {
-            fs.mkdirSync(APP_DATA_DIR, { recursive: true });
-            fs.writeFileSync(REMOTE_BADGES_CACHE_FILE, JSON.stringify(remote, null, 2), "utf8");
+            writeFileAtomicSync(REMOTE_BADGES_CACHE_FILE, JSON.stringify(remote, null, 2));
         }
     } catch {
         // Keep cached/local registry if offline or invalid response
@@ -544,7 +545,7 @@ async function createMainWindow() {
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
         const safeExternal = parseExternalHttpUrl(url, true);
         if (safeExternal) {
-            shell.openExternal(safeExternal);
+            shell.openExternal(safeExternal).catch(() => {});
         }
         return { action: "deny" };
     });
@@ -554,8 +555,18 @@ async function createMainWindow() {
         if (!isTrustedDiscordUrl(navUrl)) {
             ev.preventDefault();
             const safeExternal = parseExternalHttpUrl(navUrl, false);
-            if (safeExternal) shell.openExternal(safeExternal);
+            if (safeExternal) shell.openExternal(safeExternal).catch(() => {});
         }
+    });
+
+    mainWindow.webContents.on("render-process-gone", (_ev, details) => {
+        if (appClosing || mainWindow.isDestroyed()) return;
+        console.error("[Would Discord] Renderer gone:", details?.reason);
+        showStatusPage(
+            "Перезапуск интерфейса...",
+            "Окно Discord было неожиданно закрыто (" + String(details?.reason || "сбой") + "). Переподключаюсь..."
+        );
+        scheduleDiscordRetry(2000);
     });
 
     mainWindow.webContents.on("will-redirect", (ev, navUrl) => {
@@ -720,8 +731,7 @@ handleTrusted("would:setup-owner", (_ev, payload) => {
         ...(existing?.ghToken ? { ghToken: existing.ghToken } : {}),
         createdAt: new Date().toISOString()
     };
-    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
-    fs.writeFileSync(OWNER_FILE, JSON.stringify(record, null, 2), "utf8");
+    writeFileAtomicSync(OWNER_FILE, JSON.stringify(record, null, 2));
     ownerUnlockedSession = true;
     failedPinAttempts = 0;
     pinLockoutUntil = 0;
@@ -777,8 +787,7 @@ handleTrusted("would:set-owner-gh-token", (_ev, rawToken) => {
     const next = { ...existing };
     if (cleanToken) next.ghToken = cleanToken;
     else delete next.ghToken;
-    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
-    fs.writeFileSync(OWNER_FILE, JSON.stringify(next, null, 2), "utf8");
+    writeFileAtomicSync(OWNER_FILE, JSON.stringify(next, null, 2));
     return getOwnerState(existing.ownerId);
 });
 handleTrusted("would:save-badge-registry", async (_ev, nextRegistry) => {
@@ -786,8 +795,7 @@ handleTrusted("would:save-badge-registry", async (_ev, nextRegistry) => {
         throw new Error("Требуется разблокировка Панели владельца");
     }
     const clean = sanitizeBadgeRegistry(nextRegistry);
-    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
-    fs.writeFileSync(LOCAL_BADGES_OVERRIDE_FILE, JSON.stringify(clean, null, 2), "utf8");
+    writeFileAtomicSync(LOCAL_BADGES_OVERRIDE_FILE, JSON.stringify(clean, null, 2));
     let syncResult = { status: "local", message: "Сохранено локально" };
     const owner = readOwnerFile();
     if (owner?.ghToken) {
@@ -852,10 +860,133 @@ handleTrusted("would:save-user-plugins", (_ev, list) => {
                 code: p.code
             }))
         : [];
-    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
-    fs.writeFileSync(USER_PLUGINS_FILE, JSON.stringify(clean, null, 2), "utf8");
+    writeFileAtomicSync(USER_PLUGINS_FILE, JSON.stringify(clean, null, 2));
     return clean;
 });
+
+function sanitizePlainObj(raw, depth = 0) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || depth > 4) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+        if (FORBIDDEN_KEYS.has(k)) continue;
+        if (typeof v === "string") out[k] = v.slice(0, 1024);
+        else if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) out[k] = v;
+        else if (v === null) out[k] = null;
+        else if (Array.isArray(v)) {
+            out[k] = v.slice(0, 64).map((item) => {
+                if (typeof item === "string") return item.slice(0, 256);
+                if (typeof item === "boolean" || (typeof item === "number" && Number.isFinite(item))) return item;
+                if (item && typeof item === "object" && !Array.isArray(item)) return sanitizePlainObj(item, depth + 1);
+                return null;
+            }).filter((item) => item !== undefined);
+        } else if (typeof v === "object") {
+            out[k] = sanitizePlainObj(v, depth + 1);
+        }
+    }
+    return out;
+}
+
+function sanitizeMessageLogAuthor(a) {
+    if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+    const id = String(a.id || "").trim();
+    const out = {
+        id: /^\d{15,22}$/.test(id) ? id : "0",
+        username: String(a.username || "Пользователь").trim().slice(0, 64) || "Пользователь",
+        discriminator: String(a.discriminator || "0").trim().slice(0, 8) || "0",
+        avatar: typeof a.avatar === "string" ? a.avatar.slice(0, 128) : null,
+        bot: Boolean(a.bot)
+    };
+    if (typeof a.global_name === "string" && a.global_name.trim()) {
+        out.global_name = a.global_name.trim().slice(0, 64);
+    }
+    return out;
+}
+
+function sanitizeMessageLogEntry(rec, kind) {
+    if (!rec || typeof rec !== "object" || Array.isArray(rec)) return null;
+    const messageId = String(rec.messageId || "").trim();
+    if (!/^\d{15,22}$/.test(messageId)) return null;
+    const channelId = String(rec.channelId || "").trim();
+    const authorName = String(rec.authorName || "Пользователь").trim().slice(0, 64) || "Пользователь";
+    if (kind === "deleted") {
+        const out = {
+            channelId: /^\d{15,22}$/.test(channelId) ? channelId : "",
+            messageId,
+            authorName,
+            content: String(rec.content || "").slice(0, 500),
+            deletedAtMs: Number.isFinite(Number(rec.deletedAtMs)) ? Number(rec.deletedAtMs) : Date.now()
+        };
+        if (rec.raw && typeof rec.raw === "object" && !Array.isArray(rec.raw)) {
+            const rawCid = String(rec.raw.channel_id || out.channelId || "").trim();
+            if (/^\d{15,22}$/.test(rawCid)) {
+                out.raw = {
+                    id: messageId,
+                    channel_id: rawCid,
+                    type: 0,
+                    content: String(rec.raw.content || out.content || "").slice(0, 500),
+                    timestamp: typeof rec.raw.timestamp === "string" ? rec.raw.timestamp.slice(0, 64) : new Date(out.deletedAtMs).toISOString(),
+                    edited_timestamp: null,
+                    tts: false,
+                    mention_everyone: false,
+                    mentions: [],
+                    mention_roles: [],
+                    attachments: [],
+                    embeds: [],
+                    pinned: false,
+                    author: sanitizeMessageLogAuthor(rec.raw.author) || {
+                        id: "0",
+                        username: authorName,
+                        discriminator: "0",
+                        avatar: null,
+                        bot: false
+                    }
+                };
+            }
+        }
+        return out;
+    }
+    return {
+        channelId: /^\d{15,22}$/.test(channelId) ? channelId : "",
+        messageId,
+        authorName,
+        oldContent: String(rec.oldContent || "").slice(0, 500),
+        newContent: String(rec.newContent || "").slice(0, 500),
+        editedAtMs: Number.isFinite(Number(rec.editedAtMs)) ? Number(rec.editedAtMs) : Date.now()
+    };
+}
+
+function sanitizeProfileStyleConfig(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const validThemes = new Set(["material3", "liquidGlass", "fluent", "viceCity", "off"]);
+    const theme = typeof raw.theme === "string" && validThemes.has(raw.theme) ? raw.theme : "material3";
+    const accentColor = typeof raw.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(raw.accentColor.trim())
+        ? raw.accentColor.trim().toLowerCase()
+        : "";
+    const out = {
+        enabled: raw.enabled !== false,
+        showRegDate: raw.showRegDate !== false,
+        showUserId: Boolean(raw.showUserId),
+        theme,
+        accentColor,
+        everyone: sanitizePlainObj(raw.everyone),
+        users: {},
+        badgeDefs: Array.isArray(raw.badgeDefs)
+            ? raw.badgeDefs.map(sanitizeBadgeEntry).filter(Boolean).slice(0, 64)
+            : []
+    };
+    if (raw.users && typeof raw.users === "object" && !Array.isArray(raw.users)) {
+        let count = 0;
+        for (const [uid, val] of Object.entries(raw.users)) {
+            if (count >= 128) break;
+            if (FORBIDDEN_KEYS.has(uid) || (!SAFE_USER_KEY_RE.test(uid) && uid !== "@me")) continue;
+            if (val && typeof val === "object" && !Array.isArray(val)) {
+                out.users[uid] = sanitizePlainObj(val);
+                count += 1;
+            }
+        }
+    }
+    return out;
+}
 
 handleTrusted("would:get-message-log", () => {
     const data = readJsonSafe(MESSAGE_LOG_FILE);
@@ -870,25 +1001,54 @@ handleTrusted("would:save-message-log", (_ev, raw) => {
         enabled: raw.enabled !== false,
         deletedMarker: typeof raw.deletedMarker === "string" ? raw.deletedMarker.trim().slice(0, 12) || "✕" : "✕",
         deletedIds: Array.isArray(raw.deletedIds)
-            ? raw.deletedIds.map((id) => String(id || "").trim()).filter((id) => /^\d{15,22}$/.test(id)).slice(-2000)
+            ? Array.from(new Set(raw.deletedIds.map((id) => String(id || "").trim()).filter((id) => /^\d{15,22}$/.test(id)))).slice(-2000)
             : [],
-        deleted: Array.isArray(raw.deleted) ? raw.deleted.slice(0, 200) : [],
-        edits: Array.isArray(raw.edits) ? raw.edits.slice(0, 200) : []
+        deleted: Array.isArray(raw.deleted)
+            ? raw.deleted.map((r) => sanitizeMessageLogEntry(r, "deleted")).filter(Boolean).slice(0, 200)
+            : [],
+        edits: Array.isArray(raw.edits)
+            ? raw.edits.map((r) => sanitizeMessageLogEntry(r, "edit")).filter(Boolean).slice(0, 200)
+            : []
     };
-    const json = JSON.stringify(clean);
+    let json = JSON.stringify(clean);
     if (Buffer.byteLength(json, "utf8") > MAX_MESSAGE_LOG_BYTES) {
         clean.deleted = clean.deleted.slice(0, 100);
         clean.edits = clean.edits.slice(0, 100);
+        json = JSON.stringify(clean);
     }
-    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
-    fs.writeFileSync(MESSAGE_LOG_FILE, JSON.stringify(clean), "utf8");
+    writeFileAtomicSync(MESSAGE_LOG_FILE, json);
+    return { ok: true };
+});
+
+handleTrusted("would:get-profile-style", () => {
+    const data = readJsonSafe(PROFILE_STYLE_FILE);
+    return sanitizeProfileStyleConfig(data);
+});
+
+handleTrusted("would:save-profile-style", (_ev, raw) => {
+    const clean = sanitizeProfileStyleConfig(raw);
+    if (!clean) return { ok: false };
+    const json = JSON.stringify(clean, null, 2);
+    if (Buffer.byteLength(json, "utf8") > MAX_PROFILE_STYLE_BYTES) {
+        throw new Error("Настройки профиля превышают допустимый размер");
+    }
+    writeFileAtomicSync(PROFILE_STYLE_FILE, json);
+    return { ok: true };
+});
+
+handleTrusted("would:reset-profile-style", () => {
+    try {
+        if (fs.existsSync(PROFILE_STYLE_FILE)) fs.unlinkSync(PROFILE_STYLE_FILE);
+    } catch {
+        // ignore missing file
+    }
     return { ok: true };
 });
 
 handleTrusted("would:open-external", (_ev, rawUrl) => {
     const safeExternal = parseExternalHttpUrl(rawUrl, true);
     if (safeExternal) {
-        shell.openExternal(safeExternal);
+        shell.openExternal(safeExternal).catch(() => {});
         return true;
     }
     return false;

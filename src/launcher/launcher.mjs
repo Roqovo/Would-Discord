@@ -101,17 +101,6 @@ function buildDohArgs(dohProvider) {
     ];
 }
 
-function isRunningElevated() {
-    if (process.platform !== "win32") return false;
-    try {
-        // fs.accessSync on System32\config\SAM isn't reliable; check 'net session' synchronously?
-        // Instead, we only elevate on demand when starting winws.exe without admin rights.
-        return false;
-    } catch {
-        return false;
-    }
-}
-
 function fileSha256(filePath) {
     return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
@@ -127,8 +116,8 @@ function copyDirSync(srcDir, dstDir) {
         }
         if (entry.isFile()) {
             if (fs.existsSync(dst) && fs.statSync(dst).size === fs.statSync(src).size) {
-                const isBinary = /\.(exe|dll|sys)$/i.test(entry.name);
-                if (!isBinary || fileSha256(dst) === fileSha256(src)) {
+                const verifyHash = /\.(exe|dll|sys|lua)$/i.test(entry.name);
+                if (!verifyHash || fileSha256(dst) === fileSha256(src)) {
                     continue;
                 }
             }

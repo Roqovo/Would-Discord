@@ -51,6 +51,27 @@ const ZAPRET_FAKE_FILES = [
     "tls_clienthello_www_sferum_ru.bin"
 ];
 
+const FORBIDDEN_SETTINGS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/**
+ * Atomically writes text content to a file using a sibling temporary file + rename
+ * so sudden crashes or power loss cannot leave a truncated/corrupted JSON file.
+ * @param {string} filePath
+ * @param {string} content
+ */
+export function writeFileAtomicSync(filePath, content) {
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = `${filePath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+    try {
+        fs.writeFileSync(tmpPath, content, "utf8");
+        fs.renameSync(tmpPath, filePath);
+    } catch (err) {
+        try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+        throw err;
+    }
+}
+
 export function loadUserSettings() {
     const defaults = {
         mode: "auto", // "auto" | "builtin_tls" | "zapret"
@@ -61,7 +82,14 @@ export function loadUserSettings() {
     };
     try {
         if (fs.existsSync(USER_SETTINGS_PATH)) {
-            return { ...defaults, ...JSON.parse(fs.readFileSync(USER_SETTINGS_PATH, "utf8")) };
+            const parsed = JSON.parse(fs.readFileSync(USER_SETTINGS_PATH, "utf8"));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                const out = { ...defaults };
+                for (const [k, v] of Object.entries(parsed)) {
+                    if (!FORBIDDEN_SETTINGS_KEYS.has(k)) out[k] = v;
+                }
+                return out;
+            }
         }
     } catch {
         // Ignore corrupt settings and fall back to defaults
@@ -70,9 +98,13 @@ export function loadUserSettings() {
 }
 
 export function saveUserSettings(patch) {
-    const merged = { ...loadUserSettings(), ...patch };
-    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
-    fs.writeFileSync(USER_SETTINGS_PATH, JSON.stringify(merged, null, 2), "utf8");
+    const merged = { ...loadUserSettings() };
+    if (patch && typeof patch === "object" && !Array.isArray(patch)) {
+        for (const [k, v] of Object.entries(patch)) {
+            if (!FORBIDDEN_SETTINGS_KEYS.has(k)) merged[k] = v;
+        }
+    }
+    writeFileAtomicSync(USER_SETTINGS_PATH, JSON.stringify(merged, null, 2));
     return merged;
 }
 
@@ -171,6 +203,7 @@ async function downloadFile(url, destPath, onLog, timeoutMs = 15_000, maxBytes =
         }
         const contentLen = Number(res.headers.get("content-length") || 0);
         if (contentLen > maxBytes) {
+            try { await res.body?.cancel(); } catch {}
             throw new Error(`Файл превышает допустимый размер (${maxBytes} Б)`);
         }
         const buf = Buffer.from(await res.arrayBuffer());
