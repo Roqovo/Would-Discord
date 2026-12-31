@@ -91,8 +91,11 @@ jobs:
 
       - name: Smoke-test real nfqws2 startup for all strategies
         run: |
+          sudo modprobe nfnetlink_queue 2>/dev/null || true
+          sudo modprobe nft_queue 2>/dev/null || true
+          sudo modprobe nf_conntrack 2>/dev/null || true
+          sudo modprobe xt_NFQUEUE 2>/dev/null || true
           node --input-type=module -e '
-            import crypto from "node:crypto";
             import fs from "node:fs";
             import path from "node:path";
             import { spawnSync } from "node:child_process";
@@ -108,17 +111,28 @@ jobs:
 
             for (const s of ZAPRET_STRATEGIES) {
               const spec = buildNfqws2Args(s.id);
-              const res = spawnSync(
+              const dry = spawnSync(
+                path.join(binDir, "nfqws2"),
+                ["--intercept=0", ...spec.args],
+                { cwd: binDir, env: { ...process.env, EXEDIR: binDir }, encoding: "utf8" }
+              );
+              if (dry.status !== 0) {
+                console.error(`::error::DRY FAIL ${s.id} status=${dry.status} stdout=${dry.stdout} stderr=${dry.stderr}`);
+                process.exit(1);
+              }
+              console.log(`[PASS] ${s.id}: --intercept=0 OK (Lua + blobs + args valid)`);
+
+              const live = spawnSync(
                 "sudo",
                 ["timeout", "1.5", "env", `EXEDIR=${binDir}`, path.join(binDir, "nfqws2"), ...spec.args],
                 { cwd: binDir, encoding: "utf8" }
               );
-              // Exit 124 means timeout killed a healthy running nfqws2 waiting on NFQUEUE
-              if (res.status !== 124) {
-                console.error(`FAIL ${s.id} status=${res.status}\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
+              // Exit 124 means timeout stopped a healthy nfqws2 waiting on NFQUEUE
+              if (live.status !== 124) {
+                console.error(`::error::LIVE FAIL ${s.id} status=${live.status} stdout=${live.stdout} stderr=${live.stderr}`);
                 process.exit(1);
               }
-              console.log(`[PASS] ${s.id}: nfqws2 initialized cleanly (Lua + blobs + args OK)`);
+              console.log(`[PASS] ${s.id}: live NFQUEUE startup OK`);
             }
           '
 
