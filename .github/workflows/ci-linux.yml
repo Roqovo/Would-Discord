@@ -116,8 +116,9 @@ jobs:
                 ["--intercept=0", ...spec.args],
                 { cwd: binDir, env: { ...process.env, EXEDIR: binDir }, encoding: "utf8" }
               );
+              const flat = (t) => String(t || "").replace(/\r?\n/g, " | ").slice(0, 1200);
               if (dry.status !== 0) {
-                console.error(`::error::DRY FAIL ${s.id} status=${dry.status} stdout=${dry.stdout} stderr=${dry.stderr}`);
+                console.error(`::error::DRY FAIL ${s.id} status=${dry.status} out=${flat(dry.stdout)} err=${flat(dry.stderr)}`);
                 process.exit(1);
               }
               console.log(`[PASS] ${s.id}: --intercept=0 OK (Lua + blobs + args valid)`);
@@ -129,7 +130,7 @@ jobs:
               );
               // Exit 124 means timeout stopped a healthy nfqws2 waiting on NFQUEUE
               if (live.status !== 124) {
-                console.error(`::error::LIVE FAIL ${s.id} status=${live.status} stdout=${live.stdout} stderr=${live.stderr}`);
+                console.error(`::error::LIVE FAIL ${s.id} status=${live.status} out=${flat(live.stdout)} err=${flat(live.stderr)}`);
                 process.exit(1);
               }
               console.log(`[PASS] ${s.id}: live NFQUEUE startup OK`);
