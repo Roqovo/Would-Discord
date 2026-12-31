@@ -112,9 +112,9 @@ jobs:
             for (const s of ZAPRET_STRATEGIES) {
               const spec = buildNfqws2Args(s.id);
               const dry = spawnSync(
-                path.join(binDir, "nfqws2"),
-                ["--intercept=0", ...spec.args],
-                { cwd: binDir, env: { ...process.env, EXEDIR: binDir }, encoding: "utf8" }
+                "sudo",
+                ["env", `EXEDIR=${binDir}`, path.join(binDir, "nfqws2"), "--intercept=0", ...spec.args],
+                { cwd: binDir, encoding: "utf8" }
               );
               const flat = (t) => String(t || "").replace(/\r?\n/g, " | ").slice(0, 1200);
               if (dry.status !== 0) {
