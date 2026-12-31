@@ -104,17 +104,31 @@ jobs:
 
             const binDir = await ensureZapretInstalled((m) => console.log(m));
             if (!findZapretBinDir()) throw new Error("findZapretBinDir returned null");
-            fs.copyFileSync("src/network/discord-domains.txt", path.join(binDir, "discord-domains.txt"));
+            // Stage exactly like linux-nfqws.mjs guard script (0755/0644) because nfqws2 drops to UID=2147483647
+            const stageDir = "/tmp/wd-nfqws-ci";
+            fs.rmSync(stageDir, { recursive: true, force: true });
+            fs.cpSync(binDir, stageDir, { recursive: true });
+            fs.copyFileSync("src/network/discord-domains.txt", path.join(stageDir, "discord-domains.txt"));
+            fs.chmodSync(stageDir, 0o755);
+            fs.chmodSync(path.join(stageDir, "nfqws2"), 0o755);
+            fs.chmodSync(path.join(stageDir, "lua"), 0o755);
+            fs.chmodSync(path.join(stageDir, "discord-domains.txt"), 0o644);
+            for (const f of fs.readdirSync(stageDir)) {
+              if (f.endsWith(".bin")) fs.chmodSync(path.join(stageDir, f), 0o644);
+            }
+            for (const f of fs.readdirSync(path.join(stageDir, "lua"))) {
+              fs.chmodSync(path.join(stageDir, "lua", f), 0o644);
+            }
 
-            const ver = spawnSync(path.join(binDir, "nfqws2"), ["--version"], { cwd: binDir, encoding: "utf8" });
+            const ver = spawnSync(path.join(stageDir, "nfqws2"), ["--version"], { cwd: stageDir, encoding: "utf8" });
             console.log("nfqws2 --version:", ver.status, (ver.stdout || ver.stderr).trim());
 
             for (const s of ZAPRET_STRATEGIES) {
               const spec = buildNfqws2Args(s.id);
               const dry = spawnSync(
                 "sudo",
-                ["env", `EXEDIR=${binDir}`, path.join(binDir, "nfqws2"), "--intercept=0", ...spec.args],
-                { cwd: binDir, encoding: "utf8" }
+                ["env", `EXEDIR=${stageDir}`, path.join(stageDir, "nfqws2"), "--intercept=0", ...spec.args],
+                { cwd: stageDir, encoding: "utf8" }
               );
               const flat = (t) => String(t || "").replace(/\r?\n/g, " | ").slice(0, 1200);
               if (dry.status !== 0) {
@@ -125,8 +139,8 @@ jobs:
 
               const live = spawnSync(
                 "sudo",
-                ["timeout", "1.5", "env", `EXEDIR=${binDir}`, path.join(binDir, "nfqws2"), ...spec.args],
-                { cwd: binDir, encoding: "utf8" }
+                ["timeout", "1.5", "env", `EXEDIR=${stageDir}`, path.join(stageDir, "nfqws2"), ...spec.args],
+                { cwd: stageDir, encoding: "utf8" }
               );
               // Exit 124 means timeout stopped a healthy nfqws2 waiting on NFQUEUE
               if (live.status !== 124) {
@@ -135,6 +149,7 @@ jobs:
               }
               console.log(`[PASS] ${s.id}: live NFQUEUE startup OK`);
             }
+            fs.rmSync(stageDir, { recursive: true, force: true });
           '
 
       - name: Build Linux packages (AppImage, deb, tar.gz)

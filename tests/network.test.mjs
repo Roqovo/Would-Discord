@@ -236,6 +236,8 @@ async function runTests() {
     assert.match(guard, /trap '' HUP/);
     assert.match(guard, /trap cleanup EXIT INT TERM/);
     assert.match(guard, /modprobe nfnetlink_queue/);
+    assert.match(guard, /chmod 0755 "\$WORK"/);
+    assert.match(guard, /chmod 0644 "\$WORK\/discord-domains\.txt"/);
     assert.match(guard, /GUARD_PID_FILE=/);
     assert.match(guard, /IPT_RAW_CHAIN=/);
     assert.match(guard, /-j NOTRACK/);

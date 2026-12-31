@@ -392,14 +392,16 @@ if command -v modprobe >/dev/null 2>&1; then
     modprobe xt_NFQUEUE 2>/dev/null || true
 fi
 
-# Stage into root-owned ASCII runtime directory (prevents TOCTOU & non-ASCII path issues)
+# Stage into root-owned ASCII runtime directory (prevents TOCTOU & non-ASCII path issues).
+# Must be 0755/0644 (still root-owned, non-writable by users) because nfqws2 drops
+# privileges to UID=2147483647 after opening NFQUEUE and re-reads hostlist/assets.
 BASE_RUN="/run"
 [ -d "$BASE_RUN" ] && [ -w "$BASE_RUN" ] || BASE_RUN="/tmp"
 WORK="$(mktemp -d "$BASE_RUN/woulddiscord.XXXXXX")" || {
     write_dead "GUARD_ERR:mktemp failed"
     exit 1
 }
-chmod 0700 "$WORK"
+chmod 0755 "$WORK"
 
 if [ ! -f "$SRC_BIN_DIR/nfqws2" ]; then
     write_dead "GUARD_ERR:nfqws2 binary missing"
@@ -408,10 +410,14 @@ fi
 cp -f "$SRC_BIN_DIR/nfqws2" "$WORK/nfqws2" || { write_dead "GUARD_ERR:copy nfqws2 failed"; exit 1; }
 chmod 0755 "$WORK/nfqws2"
 cp -f "$SRC_BIN_DIR"/*.bin "$WORK/" 2>/dev/null || true
+chmod 0644 "$WORK"/*.bin 2>/dev/null || true
 mkdir -p "$WORK/lua"
+chmod 0755 "$WORK/lua"
 cp -f "$SRC_BIN_DIR/lua/"*.lua "$WORK/lua/" || { write_dead "GUARD_ERR:copy lua failed"; exit 1; }
+chmod 0644 "$WORK/lua/"*.lua 2>/dev/null || true
 if [ -f "$DOMAINS_SRC" ]; then
     cp -f "$DOMAINS_SRC" "$WORK/discord-domains.txt" || { write_dead "GUARD_ERR:copy domains failed"; exit 1; }
+    chmod 0644 "$WORK/discord-domains.txt"
 fi
 
 # Apply nftables (preferred) or fall back to iptables/ip6tables
