@@ -304,6 +304,38 @@ fun WouldBypassMenuCard(
                     }
                 }
 
+                // One-click anonymized diagnostic report for tester bug reports
+                androidx.compose.material3.OutlinedButton(
+                    onClick = {
+                        val sb = StringBuilder()
+                        sb.appendLine("Would Discord Android Diagnostic")
+                        sb.appendLine("version=${com.discord.BuildConfig.VERSION_NAME}")
+                        sb.appendLine("android=API ${android.os.Build.VERSION.SDK_INT}")
+                        sb.appendLine("abi=${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}")
+                        sb.appendLine("mode=${mode.id}")
+                        sb.appendLine("strategy=$strategyId")
+                        sb.appendLine("tlsSplitMode=${splitMode.id}")
+                        sb.appendLine("doh=$dohEnabled")
+                        sb.appendLine("vpnActive=$vpnActive tlsSplitActive=$tlsSplitActive socksActive=$socksActive")
+                        if (!vpnError.isNullOrBlank()) {
+                            sb.appendLine("lastError=${vpnError.orEmpty().take(120)}")
+                        }
+                        if (probeResults.isNotEmpty()) {
+                            probeResults.forEach { res ->
+                                val status = if (res.ok) "OK ${res.statusCode} ${res.latencyMs}ms" else "FAIL ${(res.error ?: "err").take(40)}"
+                                sb.appendLine("probe.${res.host}=$status")
+                            }
+                        }
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Would Diagnostic", sb.toString().trim()))
+                        android.widget.Toast.makeText(ctx, "Обезличенный отчёт скопирован", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Скопировать отчёт диагностики (без личных данных)")
+                }
+
                 HorizontalDivider(color = WouldColors.OutlineSubtle)
                 Text(
                     text = "Режим обхода",

@@ -869,20 +869,29 @@ private fun PluginsSection(
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var logSearch by remember { mutableStateOf("") }
+    var logFilter by remember { mutableStateOf("all") } // all | deleted | edited | attachments
     val ctx = LocalContext.current
     val antiDeleteEnabled by WouldDeletedMessages.enabled.collectAsState()
     val deletedMarker by WouldDeletedMessages.marker.collectAsState()
     val deletedLogs by WouldDeletedMessages.logs.collectAsState()
     val editedLogs by WouldDeletedMessages.edits.collectAsState()
     val searchQuery = remember(logSearch) { logSearch.trim().lowercase() }
-    val filteredDeleted = remember(deletedLogs, searchQuery) {
-        if (searchQuery.isEmpty()) deletedLogs
-        else deletedLogs.filter {
-            it.authorName.lowercase().contains(searchQuery) || it.content.lowercase().contains(searchQuery)
+    val filteredDeleted = remember(deletedLogs, searchQuery, logFilter) {
+        if (logFilter == "edited") emptyList()
+        else deletedLogs.filter { rec ->
+            val matchType = when (logFilter) {
+                "attachments" -> rec.content.isBlank() || rec.content.contains("вложение", ignoreCase = true)
+                else -> true
+            }
+            val matchQuery = searchQuery.isEmpty() ||
+                rec.authorName.lowercase().contains(searchQuery) ||
+                rec.content.lowercase().contains(searchQuery)
+            matchType && matchQuery
         }
     }
-    val filteredEdited = remember(editedLogs, searchQuery) {
-        if (searchQuery.isEmpty()) editedLogs
+    val filteredEdited = remember(editedLogs, searchQuery, logFilter) {
+        if (logFilter == "deleted" || logFilter == "attachments") emptyList()
+        else if (searchQuery.isEmpty()) editedLogs
         else editedLogs.filter {
             it.authorName.lowercase().contains(searchQuery) ||
                 it.oldContent.lowercase().contains(searchQuery) ||
@@ -954,6 +963,26 @@ private fun PluginsSection(
                 }
             }
             if (deletedLogs.isNotEmpty() || editedLogs.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "all" to "Все",
+                        "deleted" to "Удалённые",
+                        "edited" to "Правки",
+                        "attachments" to "Вложения",
+                    ).forEach { (id, label) ->
+                        FilterChip(
+                            selected = logFilter == id,
+                            onClick = { logFilter = id },
+                            label = { Text(label, fontSize = 12.sp) },
+                            shape = RoundedCornerShape(50),
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = logSearch,
                     onValueChange = { logSearch = it },
