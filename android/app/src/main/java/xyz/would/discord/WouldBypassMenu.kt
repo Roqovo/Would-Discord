@@ -312,6 +312,7 @@ fun WouldBypassMenuCard(
                         sb.appendLine("version=${com.discord.BuildConfig.VERSION_NAME}")
                         sb.appendLine("android=API ${android.os.Build.VERSION.SDK_INT}")
                         sb.appendLine("abi=${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}")
+                        sb.appendLine("rustNet=${WouldNetRustBridge.versionOrNull() ?: "fallback"}")
                         sb.appendLine("mode=${mode.id}")
                         sb.appendLine("strategy=$strategyId")
                         sb.appendLine("tlsSplitMode=${splitMode.id}")

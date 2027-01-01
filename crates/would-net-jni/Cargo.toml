@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "would-net-jni"
+version = "0.7.18"
+edition = "2021"
+
+[lib]
+name = "would_net_jni"
+crate-type = ["cdylib"]
+
+[dependencies]
+would-net = { path = "../would-net" }
+jni = "0.21"

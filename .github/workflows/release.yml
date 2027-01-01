@@ -121,6 +121,28 @@ jobs:
           yes | "$SDK_MGR" --licenses > /dev/null || true
           "$SDK_MGR" --list_installed || true
 
+      - name: Setup Rust toolchain (optional would-net-jni)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+
+      - name: Build Rust would-net-jni for Android ABIs
+        run: |
+          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [ -z "$NDK_DIR" ] && [ -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" ]; then
+            NDK_DIR="$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/"* 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [ -n "$NDK_DIR" ] && [ -d "$NDK_DIR" ]; then
+            echo "Using Android NDK: $NDK_DIR"
+            cargo install --locked cargo-ndk || cargo install cargo-ndk
+            ANDROID_NDK_HOME="$NDK_DIR" cargo ndk \
+              -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 \
+              -o android/app/src/main/jniLibs \
+              build --release --manifest-path crates/would-net-jni/Cargo.toml
+          else
+            echo "::warning::Android NDK not found; building APK with Kotlin/Java network fallback."
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
