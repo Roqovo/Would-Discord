@@ -477,6 +477,8 @@ async function testProfileStyle() {
         noBlur: true,
         noAnim: true,
         compactMode: true,
+        fontScale: 110,
+        blurStrength: 12,
         customCss: ".demo-wd { opacity: 1; }",
         users: { "444444444444444444": null, "@me": { frame: "gold" } }
     });
@@ -486,6 +488,8 @@ async function testProfileStyle() {
     assert.equal(docEl.dataset.wdNoBlur, "1", "noBlur must set data-wd-no-blur=1");
     assert.equal(docEl.dataset.wdNoAnim, "1", "noAnim must set data-wd-no-anim=1");
     assert.equal(docEl.dataset.wdCompact, "1", "compactMode must set data-wd-compact=1");
+    assert.equal(docEl.style.fontSize, "110%", "fontScale must apply root fontSize");
+    assert.equal(docEl.style.getPropertyValue("--wd-blur"), "12px", "blurStrength must set --wd-blur");
     assert.equal(docEl.style.getPropertyValue("--wd-accent"), "#f23044");
 
     ps.resetConfig();

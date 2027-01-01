@@ -86,7 +86,8 @@
     'html[data-wd-platform="android"] .wd-ms-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}',
     'html[data-wd-platform="android"] .wd-ms-tabs::-webkit-scrollbar{display:none}',
     '.wd-ms-tab{all:unset;box-sizing:border-box;flex:0 0 auto;padding:5px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:var(--text-muted,#b5bac1);font-size:12px;font-weight:600;cursor:pointer;transition:background .12s,color .12s,border-color .12s}',
-    '.wd-ms-tab:hover,.wd-ms-tab.wd-active{background:var(--wd-user-accent,#f23044);color:var(--wd-on-accent,#ffffff);border-color:var(--wd-user-accent,#f23044)}',
+    '.wd-ms-tab:hover,.wd-ms-tab.wd-active,.wd-ms-pill:hover,.wd-ms-pill.wd-active{background:var(--wd-user-accent,#f23044);color:var(--wd-on-accent,#ffffff);border-color:var(--wd-user-accent,#f23044)}',
+    '.wd-ms-pill{all:unset;box-sizing:border-box;flex:0 0 auto;padding:4px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:var(--text-muted,#b5bac1);font-size:11px;font-weight:600;cursor:pointer;transition:background .12s,color .12s,border-color .12s}',
     '.wd-ms-sec{scroll-margin-top:92px;margin-bottom:14px;padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.07);transition:border-color .2s}',
     '.wd-ms-sec.wd-sec-focus{border-color:var(--wd-user-accent,#f23044)}',
     '.wd-ms-backdrop{position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.68);display:flex;align-items:center;justify-content:center;padding:20px}',
@@ -441,10 +442,10 @@
           '</div>' +
           '<div class="wd-ms-row"><input id="wdMsgLogSearch" type="text" placeholder="Поиск по автору или тексту..." style="width:100%"></div>' +
           '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">' +
-            '<button type="button" class="wd-ms-tab wd-active" data-wd-log-filter="all">Все</button>' +
-            '<button type="button" class="wd-ms-tab" data-wd-log-filter="del">Только удаления</button>' +
-            '<button type="button" class="wd-ms-tab" data-wd-log-filter="edit">Только правки</button>' +
-            '<button type="button" class="wd-ms-tab" data-wd-log-filter="att">С вложениями</button>' +
+            '<button type="button" class="wd-ms-pill wd-active" data-wd-log-filter="all">Все</button>' +
+            '<button type="button" class="wd-ms-pill" data-wd-log-filter="del">Только удаления</button>' +
+            '<button type="button" class="wd-ms-pill" data-wd-log-filter="edit">Только правки</button>' +
+            '<button type="button" class="wd-ms-pill" data-wd-log-filter="att">С вложениями</button>' +
           '</div>' +
           '<div id="wdMsgLogDelCount" style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ff8a95">Удалённые (' + mlDeleted.length + ')</div>' +
           '<div id="wdMsgLogDelList" class="wd-ms-list" style="max-height:190px;overflow-y:auto">' + deletedListHtml + '</div>' +
@@ -484,6 +485,8 @@
         '<div class="wd-ms-row"><span>Компактный чат (больше сообщений)</span><input id="wdCompactMode" type="checkbox"' + (cfg.compactMode ? ' checked' : '') + '></div>' +
         '<div class="wd-ms-row"><span>Режим экономии GPU (убрать размытие)</span><input id="wdNoBlur" type="checkbox"' + (cfg.noBlur ? ' checked' : '') + '></div>' +
         '<div class="wd-ms-row"><span>Меньше анимаций (макс. плавность)</span><input id="wdNoAnim" type="checkbox"' + (cfg.noAnim ? ' checked' : '') + '></div>' +
+        '<div class="wd-ms-row"><span>Масштаб шрифта (<strong id="wdFontScaleVal">' + escHtml(Number.isFinite(Number(cfg.fontScale)) ? Math.round(Number(cfg.fontScale)) : 100) + '%</strong>)</span><input id="wdFontScale" type="range" min="85" max="120" step="5" value="' + escHtml(Number.isFinite(Number(cfg.fontScale)) ? Math.round(Number(cfg.fontScale)) : 100) + '" style="width:140px;accent-color:var(--wd-user-accent,#f23044)"></div>' +
+        '<div class="wd-ms-row"><span>Сила размытия стекла (<strong id="wdBlurVal">' + escHtml(Number.isFinite(Number(cfg.blurStrength)) ? Math.round(Number(cfg.blurStrength)) : 22) + 'px</strong>)</span><input id="wdBlurStrength" type="range" min="0" max="32" step="2" value="' + escHtml(Number.isFinite(Number(cfg.blurStrength)) ? Math.round(Number(cfg.blurStrength)) : 22) + '" style="width:140px;accent-color:var(--wd-user-accent,#f23044)"></div>' +
         '<div style="margin-top:8px">' +
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span style="font-size:12px;color:var(--text-muted,#b8a9ac)">Свой CSS (до 32 КБ)</span><button id="wdCustomCssApply" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Применить CSS</button></div>' +
           '<textarea id="wdCustomCss" class="wd-plugin-area" style="min-height:58px" placeholder="/* Например: [class*=&quot;channelTextArea_&quot;] { opacity: .95; } */">' + escHtml(cfg.customCss || '') + '</textarea>' +
@@ -579,6 +582,10 @@
       if (noBlurEl) updated.noBlur = noBlurEl.checked;
       var noAnimEl = box.querySelector('#wdNoAnim');
       if (noAnimEl) updated.noAnim = noAnimEl.checked;
+      var fontScaleEl = box.querySelector('#wdFontScale');
+      if (fontScaleEl) updated.fontScale = Math.min(120, Math.max(85, Math.round(Number(fontScaleEl.value) || 100)));
+      var blurEl = box.querySelector('#wdBlurStrength');
+      if (blurEl) updated.blurStrength = Math.min(32, Math.max(0, Math.round(Number(blurEl.value) || 0)));
       var customCssEl = box.querySelector('#wdCustomCss');
       if (customCssEl) updated.customCss = String(customCssEl.value || '').slice(0, 32768);
       updated.theme = nextTheme;
@@ -763,6 +770,22 @@
         if (msg) { msg.style.color = '#8dd1b0'; msg.textContent = 'CSS применён!'; }
       });
     }
+    var fontScaleRange = box.querySelector('#wdFontScale');
+    if (fontScaleRange) {
+      fontScaleRange.addEventListener('input', function () {
+        var lbl = box.querySelector('#wdFontScaleVal');
+        if (lbl) lbl.textContent = fontScaleRange.value + '%';
+        applyChanges();
+      });
+    }
+    var blurRange = box.querySelector('#wdBlurStrength');
+    if (blurRange) {
+      blurRange.addEventListener('input', function () {
+        var lbl = box.querySelector('#wdBlurVal');
+        if (lbl) lbl.textContent = blurRange.value + 'px';
+        applyChanges();
+      });
+    }
     var probeNetBtn = box.querySelector('#wdProbeNetBtn');
     if (probeNetBtn && wd && typeof wd.probeNetwork === 'function') {
       probeNetBtn.addEventListener('click', async function () {
@@ -868,6 +891,8 @@
             else if (typeof parsed.reduceMotion === 'boolean') safePatch.noAnim = parsed.reduceMotion;
             if (typeof parsed.compactMode === 'boolean') safePatch.compactMode = parsed.compactMode;
             else if (typeof parsed.messageDensity === 'string') safePatch.compactMode = parsed.messageDensity === 'compact';
+            if (Number.isFinite(Number(parsed.fontScale))) safePatch.fontScale = Math.min(120, Math.max(85, Math.round(Number(parsed.fontScale))));
+            if (Number.isFinite(Number(parsed.blurStrength))) safePatch.blurStrength = Math.min(32, Math.max(0, Math.round(Number(parsed.blurStrength))));
             if (typeof parsed.customCss === 'string') safePatch.customCss = parsed.customCss.slice(0, 32768);
             if (typeof parsed.theme === 'string' && ['material3', 'liquidGlass', 'fluent', 'viceCity', 'amoled', 'off'].indexOf(parsed.theme) !== -1) {
               safePatch.theme = parsed.theme;

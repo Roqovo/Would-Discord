@@ -37,6 +37,8 @@
     noBlur: false,
     noAnim: false,
     compactMode: false,
+    fontScale: 100,
+    blurStrength: 22,
     customCss: '',
     theme: 'material3', // core + material3 | liquidGlass | fluent | viceCity | amoled
     accentColor: '', // '' = из темы, или '#f23044' и т.д.
@@ -817,6 +819,18 @@
     else delete root.dataset.wdNoAnim;
     if (config.compactMode) root.dataset.wdCompact = '1';
     else delete root.dataset.wdCompact;
+    var fsVal = Number(config.fontScale);
+    if (Number.isFinite(fsVal) && fsVal >= 85 && fsVal <= 120 && fsVal !== 100) {
+      root.style.fontSize = Math.round(fsVal) + '%';
+    } else {
+      root.style.removeProperty('font-size');
+    }
+    var blurVal = Number(config.blurStrength);
+    if (Number.isFinite(blurVal) && blurVal >= 0 && blurVal <= 32 && blurVal !== 22) {
+      root.style.setProperty('--wd-blur', Math.round(blurVal) + 'px');
+    } else {
+      root.style.removeProperty('--wd-blur');
+    }
     var cssText = typeof config.customCss === 'string' ? config.customCss.slice(0, 32768).trim() : '';
     if (cssText && document.head) {
       if (!customStyleEl) {
@@ -891,6 +905,8 @@
       delete document.documentElement.dataset.wdNoBlur;
       delete document.documentElement.dataset.wdNoAnim;
       delete document.documentElement.dataset.wdCompact;
+      document.documentElement.style.removeProperty('font-size');
+      document.documentElement.style.removeProperty('--wd-blur');
     }
   }
 

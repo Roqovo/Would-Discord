@@ -1368,6 +1368,10 @@ function sanitizeProfileStyleConfig(raw) {
         ? raw.accentColor.trim().toLowerCase()
         : "";
     const customCss = typeof raw.customCss === "string" ? raw.customCss.slice(0, 32 * 1024) : "";
+    const fontScaleRaw = Number(raw.fontScale);
+    const fontScale = Number.isFinite(fontScaleRaw) ? Math.min(120, Math.max(85, Math.round(fontScaleRaw))) : 100;
+    const blurRaw = Number(raw.blurStrength);
+    const blurStrength = Number.isFinite(blurRaw) ? Math.min(32, Math.max(0, Math.round(blurRaw))) : 22;
     const out = {
         enabled: raw.enabled !== false,
         showRegDate: raw.showRegDate !== false,
@@ -1375,6 +1379,8 @@ function sanitizeProfileStyleConfig(raw) {
         noBlur: Boolean(raw.noBlur),
         noAnim: Boolean(raw.noAnim),
         compactMode: Boolean(raw.compactMode),
+        fontScale,
+        blurStrength,
         customCss,
         theme,
         accentColor,
