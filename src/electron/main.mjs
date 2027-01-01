@@ -430,11 +430,23 @@ function parseGitHubRawTarget(rawUrl) {
     }
 }
 
+const DEFAULT_BADGES_REMOTE_URL = "https://raw.githubusercontent.com/Roqovo/Would-Discord/main/src/shared/badges.json";
+
+function explainGitHubHttpError(op, status) {
+    if (status === 401) return `GitHub ${op} HTTP 401 — токен неверный или истёк. Создай новый PAT.`;
+    if (status === 403) return `GitHub ${op} HTTP 403 — у токена нет права Contents: Read and write для репозитория.`;
+    if (status === 404) return `GitHub ${op} HTTP 404 — репозиторий или файл не найден (проверь remoteUrl и доступ токена).`;
+    if (status === 409) return `GitHub ${op} HTTP 409 — файл успели изменить, нажми «Выложить» ещё раз.`;
+    return `GitHub ${op} HTTP ${status}`;
+}
+
 async function publishBadgesToGitHub(registryObj, ghToken) {
-    const target = parseGitHubRawTarget(registryObj.remoteUrl);
+    const effectiveUrl = registryObj.remoteUrl || DEFAULT_BADGES_REMOTE_URL;
+    const target = parseGitHubRawTarget(effectiveUrl);
     if (!target) {
         return { status: "local", message: "Укажите remoteUrl на raw.githubusercontent.com для автопубликации" };
     }
+    const payloadObj = registryObj.remoteUrl ? registryObj : { ...registryObj, remoteUrl: effectiveUrl };
     const apiBase = `https://api.github.com/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}/contents/${target.filePath.split("/").map(encodeURIComponent).join("/")}`;
     const headers = {
         Authorization: `Bearer ${ghToken}`,
@@ -454,9 +466,9 @@ async function publishBadgesToGitHub(registryObj, ghToken) {
             const existing = await getRes.json();
             if (existing && typeof existing.sha === "string") sha = existing.sha;
         } else if (getRes.status !== 404) {
-            return { status: "error", message: `GitHub GET HTTP ${getRes.status}` };
+            return { status: "error", message: explainGitHubHttpError("GET", getRes.status) };
         }
-        const contentB64 = Buffer.from(JSON.stringify(registryObj, null, 2) + "\n", "utf8").toString("base64");
+        const contentB64 = Buffer.from(JSON.stringify(payloadObj, null, 2) + "\n", "utf8").toString("base64");
         const body = {
             message: "chore(badges): update badge registry",
             content: contentB64,
@@ -470,8 +482,9 @@ async function publishBadgesToGitHub(registryObj, ghToken) {
             signal: controller.signal
         });
         if (!putRes.ok) {
-            return { status: "error", message: `GitHub PUT HTTP ${putRes.status}` };
+            return { status: "error", message: explainGitHubHttpError("PUT", putRes.status) };
         }
+        writeFileAtomicSync(REMOTE_BADGES_CACHE_FILE, JSON.stringify(payloadObj, null, 2));
         return { status: "published", message: "Опубликовано на GitHub — скоро обновится у всех!" };
     } catch (err) {
         return { status: "error", message: `Ошибка публикации: ${err?.message || "сеть"}` };

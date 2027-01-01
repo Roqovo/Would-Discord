@@ -1661,7 +1661,11 @@
         '</div>' +
         '<div class="wd-ms-row"><span>Форма</span><select id="wdTargetShape">' + shapeOpts + '</select><span>Рамка</span><select id="wdTargetFrame">' + frameOpts + '</select></div>' +
         '<div class="wd-ms-badges">' + allBadgeOpts + '</div>' +
-        '<div class="wd-ms-row" style="justify-content:flex-end;margin-top:10px"><button id="wdSaveUidBtn" type="button" class="wd-ms-btn wd-ms-btn-pri wd-ms-btn-sm">Выдать и сохранить в badges.json</button></div>' +
+        '<div class="wd-ms-row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+          '<button id="wdPublishAllBtn" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Выложить всем на GitHub</button>' +
+          '<button id="wdSaveUidBtn" type="button" class="wd-ms-btn wd-ms-btn-pri wd-ms-btn-sm">Выдать и выложить</button>' +
+        '</div>' +
+        '<div id="wdOwnTopMsg" style="font-size:12px;margin-top:6px;color:' + (lastOwnerSyncMsg.indexOf('Опубликовано') !== -1 ? '#8dd1b0' : (lastOwnerSyncMsg.indexOf('Ошибка') !== -1 || lastOwnerSyncMsg.indexOf('GitHub ') !== -1 ? '#ff8a95' : '#f4c974')) + '">' + escHtml(lastOwnerSyncMsg) + '</div>' +
         '<div class="wd-ms-list">' + assignedHtml + '</div>' +
       '</div>' +
       badgeStatsSecHtml +
@@ -1723,6 +1727,30 @@
       }
     }
 
+    var publishAllBtn = box.querySelector('#wdPublishAllBtn');
+    if (publishAllBtn && wd && typeof wd.saveBadgeRegistry === 'function') {
+      publishAllBtn.addEventListener('click', async function () {
+        publishAllBtn.disabled = true;
+        var topMsg = box.querySelector('#wdOwnTopMsg');
+        var botMsg = box.querySelector('#wdOwnMsg');
+        if (topMsg) { topMsg.style.color = '#f4c974'; topMsg.textContent = 'Публикую badges.json на GitHub...'; }
+        if (botMsg) { botMsg.style.color = '#f4c974'; botMsg.textContent = 'Публикую badges.json на GitHub...'; }
+        try {
+          var nextReg = Object.assign({}, reg, {
+            remoteUrl: (reg && reg.remoteUrl) || 'https://raw.githubusercontent.com/Roqovo/Would-Discord/main/src/shared/badges.json'
+          });
+          await persistRegistry(nextReg);
+          openOwnerPanel();
+        } catch (err) {
+          var em = err && err.message ? err.message : 'Ошибка публикации';
+          lastOwnerSyncMsg = em;
+          if (topMsg) { topMsg.style.color = '#ff8a95'; topMsg.textContent = em; }
+          if (botMsg) { botMsg.style.color = '#ff8a95'; botMsg.textContent = em; }
+        } finally {
+          publishAllBtn.disabled = false;
+        }
+      });
+    }
     var ghSaveBtn = box.querySelector('#wdGhTokSaveBtn');
     box.querySelectorAll('[data-wd-copy-badge-uids]').forEach(function (btn) {
       btn.addEventListener('click', function (ev) {
