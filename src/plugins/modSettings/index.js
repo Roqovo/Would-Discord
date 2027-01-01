@@ -14,6 +14,7 @@
     { id: 'liquidGlass', label: 'Liquid Glass' },
     { id: 'fluent', label: 'Windows 11 Fluent' },
     { id: 'viceCity', label: 'Vice City' },
+    { id: 'amoled', label: 'AMOLED Obsidian' },
     { id: 'off', label: 'Стандартная Discord' }
   ];
 
@@ -265,6 +266,7 @@
           '</select></div>' +
           '<div class="wd-ms-row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px">' +
             (wd && typeof wd.clearDohCache === 'function' ? '<button id="wdClearDnsBtn" type="button" class="wd-ms-btn wd-ms-btn-sec">Сбросить DNS</button>' : '') +
+            '<button id="wdCopyDiagBtn" type="button" class="wd-ms-btn wd-ms-btn-sec">Диагностика</button>' +
             '<button id="wdProbeNetBtn" type="button" class="wd-ms-btn wd-ms-btn-sec">Проверить связь</button>' +
             (voiceStatus.active
               ? '<button id="wdVoiceToggleBtn" class="wd-ms-btn wd-ms-btn-sec">Выключить голос</button>'
@@ -371,7 +373,7 @@
                 return '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-open-url="' + escHtml(safeAttUrl) + '" style="padding:2px 7px;font-size:10px;color:#ffd54a">📎 ' + escHtml(att.filename || 'файл') + '</button>';
               }).join('') + '</div>'
             : '';
-          return '<div class="wd-ms-item" data-wd-log-item="1" data-wd-log-q="' + escHtml(searchTxt) + '" style="flex-direction:column;align-items:flex-start;gap:4px">' +
+          return '<div class="wd-ms-item" data-wd-log-item="1" data-wd-log-kind="del" data-wd-log-has-att="' + (Array.isArray(r.attachments) && r.attachments.length ? '1' : '0') + '" data-wd-log-q="' + escHtml(searchTxt) + '" style="flex-direction:column;align-items:flex-start;gap:4px">' +
             '<div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px">' +
               '<span style="font-size:11px;color:#ff8a95"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.deletedAtMs)) + '</span>' +
               '<div style="display:flex;align-items:center;gap:4px">' +
@@ -393,7 +395,7 @@
           var searchTxt = (String(r.authorName || '') + ' ' + String(r.oldContent || '') + ' ' + String(r.newContent || '')).toLowerCase();
           var chainCount = (r && r.messageId && editCountByMid[r.messageId]) || 1;
           var chainPill = chainCount > 1 ? ' <span style="padding:1px 5px;border-radius:999px;background:rgba(255,213,74,.18);font-size:10px;color:#ffd54a">×' + chainCount + '</span>' : '';
-          return '<div class="wd-ms-item" data-wd-log-item="1" data-wd-log-q="' + escHtml(searchTxt) + '" style="flex-direction:column;align-items:flex-start;gap:4px">' +
+          return '<div class="wd-ms-item" data-wd-log-item="1" data-wd-log-kind="edit" data-wd-log-has-att="0" data-wd-log-q="' + escHtml(searchTxt) + '" style="flex-direction:column;align-items:flex-start;gap:4px">' +
             '<div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px">' +
               '<span style="font-size:11px;color:#ffd54a"><strong>' + escHtml(r.authorName) + '</strong> · ' + escHtml(fmtLogTime(r.editedAtMs)) + chainPill + '</span>' +
               '<div style="display:flex;align-items:center;gap:4px">' +
@@ -434,6 +436,12 @@
             '</div>' +
           '</div>' +
           '<div class="wd-ms-row"><input id="wdMsgLogSearch" type="text" placeholder="Поиск по автору или тексту..." style="width:100%"></div>' +
+          '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">' +
+            '<button type="button" class="wd-ms-tab wd-active" data-wd-log-filter="all">Все</button>' +
+            '<button type="button" class="wd-ms-tab" data-wd-log-filter="del">Только удаления</button>' +
+            '<button type="button" class="wd-ms-tab" data-wd-log-filter="edit">Только правки</button>' +
+            '<button type="button" class="wd-ms-tab" data-wd-log-filter="att">С вложениями</button>' +
+          '</div>' +
           '<div id="wdMsgLogDelCount" style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ff8a95">Удалённые (' + mlDeleted.length + ')</div>' +
           '<div id="wdMsgLogDelList" class="wd-ms-list" style="max-height:190px;overflow-y:auto">' + deletedListHtml + '</div>' +
           '<div id="wdMsgLogEditCount" style="font-size:12px;font-weight:600;margin:10px 0 4px;color:#ffd54a">Изменённые (' + mlEdits.length + ')</div>' +
@@ -469,6 +477,13 @@
         '<h3>Оформление и иконка</h3>' +
         '<div class="wd-ms-row"><span>Тема интерфейса</span><select id="wdThemeSel">' + themeOptions + '</select></div>' +
         '<div class="wd-ms-row"><span>Акцентный цвет</span><div class="wd-swatches">' + accentSwatchesHtml + '<input id="wdAccentColor" type="color" value="' + escHtml(curAccent || '#f23044') + '" title="Свой цвет"></div></div>' +
+        '<div class="wd-ms-row"><span>Компактный чат (больше сообщений)</span><input id="wdCompactMode" type="checkbox"' + (cfg.compactMode ? ' checked' : '') + '></div>' +
+        '<div class="wd-ms-row"><span>Режим экономии GPU (убрать размытие)</span><input id="wdNoBlur" type="checkbox"' + (cfg.noBlur ? ' checked' : '') + '></div>' +
+        '<div class="wd-ms-row"><span>Меньше анимаций (макс. плавность)</span><input id="wdNoAnim" type="checkbox"' + (cfg.noAnim ? ' checked' : '') + '></div>' +
+        '<div style="margin-top:8px">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span style="font-size:12px;color:var(--text-muted,#b8a9ac)">Свой CSS (до 32 КБ)</span><button id="wdCustomCssApply" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Применить CSS</button></div>' +
+          '<textarea id="wdCustomCss" class="wd-plugin-area" style="min-height:58px" placeholder="/* Например: [class*=&quot;channelTextArea_&quot;] { opacity: .95; } */">' + escHtml(cfg.customCss || '') + '</textarea>' +
+        '</div>' +
         '<div class="wd-ms-row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">' +
           '<button id="wdCfgExportBtn" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Экспорт стиля JSON</button>' +
           '<label class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" style="cursor:pointer">Импорт стиля<input id="wdCfgImportFile" type="file" accept=".json" style="display:none"></label>' +
@@ -480,6 +495,7 @@
         '<h3>Профиль, аватар и баннер (бесплатный Nitro-стиль)</h3>' +
         '<div class="wd-ms-row"><span>Включить стилизацию профиля</span><input id="wdProfEnabled" type="checkbox"' + (cfg.enabled !== false ? ' checked' : '') + '></div>' +
         '<div class="wd-ms-row"><span>Дата регистрации (Snowflake ID)</span><input id="wdRegDate" type="checkbox"' + (cfg.showRegDate !== false ? ' checked' : '') + '></div>' +
+        '<div class="wd-ms-row"><span>Кнопка копирования ID в профиле</span><input id="wdShowUserId" type="checkbox"' + (cfg.showUserId ? ' checked' : '') + '></div>' +
         '<div class="wd-ms-row"><span>Форма аватара</span><select id="wdShapeSel">' + shapeOptions + '</select></div>' +
         '<div class="wd-ms-row"><span>Рамка аватара</span><select id="wdFrameSel">' + frameOptions + '</select></div>' +
         '<div class="wd-ms-row"><span>Баннер профиля</span><select id="wdBannerMode">' +
@@ -495,6 +511,12 @@
         '<h3>Никнейм</h3>' +
         '<div class="wd-ms-row"><span>Шрифт ника</span><select id="wdFontSel">' + fontOptions + '</select></div>' +
         '<div class="wd-ms-row"><span>Градиент (цвет 1 / цвет 2)</span><div style="display:flex;gap:8px;align-items:center"><input id="wdGrad1" type="color" value="' + escHtml(me.nick.gradient[0]) + '"><input id="wdGrad2" type="color" value="' + escHtml(me.nick.gradient[1]) + '"></div></div>' +
+        '<div class="wd-ms-row"><span>Угол градиента</span><select id="wdGradAngle">' +
+          [0, 45, 90, 135, 180].map(function (ang) {
+            var curAng = Number.isFinite(Number(me.nick.angle)) ? Number(me.nick.angle) : 90;
+            return '<option value="' + ang + '"' + (curAng === ang ? ' selected' : '') + '>' + ang + '°</option>';
+          }).join('') +
+        '</select></div>' +
         '<div class="wd-ms-row"><span>Анимация перелива градиента</span><input id="wdGradAnim" type="checkbox"' + (me.nick.animate ? ' checked' : '') + '></div>' +
       '</div>' +
       '<div class="wd-ms-sec" data-wd-sec="badges">' +
@@ -545,9 +567,22 @@
       var updated = p.getConfig();
       updated.enabled = box.querySelector('#wdProfEnabled').checked;
       updated.showRegDate = box.querySelector('#wdRegDate').checked;
+      var showIdEl = box.querySelector('#wdShowUserId');
+      if (showIdEl) updated.showUserId = showIdEl.checked;
+      var compactEl = box.querySelector('#wdCompactMode');
+      if (compactEl) updated.compactMode = compactEl.checked;
+      var noBlurEl = box.querySelector('#wdNoBlur');
+      if (noBlurEl) updated.noBlur = noBlurEl.checked;
+      var noAnimEl = box.querySelector('#wdNoAnim');
+      if (noAnimEl) updated.noAnim = noAnimEl.checked;
+      var customCssEl = box.querySelector('#wdCustomCss');
+      if (customCssEl) updated.customCss = String(customCssEl.value || '').slice(0, 32768);
       updated.theme = nextTheme;
       if (customAccentInput !== null) updated.accentColor = customAccentInput;
       updated.users = updated.users || {};
+      var gradAngEl = box.querySelector('#wdGradAngle');
+      var gradAngVal = gradAngEl ? Number(gradAngEl.value) : 90;
+      if (!Number.isFinite(gradAngVal)) gradAngVal = 90;
       updated.users['@me'] = Object.assign({}, updated.users['@me'] || {}, {
         hideVeteran: hideVeteran,
         supporterGradient: supporterGradient,
@@ -567,7 +602,7 @@
         nick: {
           font: box.querySelector('#wdFontSel').value,
           gradient: [box.querySelector('#wdGrad1').value, box.querySelector('#wdGrad2').value],
-          angle: 90,
+          angle: gradAngVal,
           animate: box.querySelector('#wdGradAnim').checked
         }
       });
@@ -684,6 +719,45 @@
         });
       });
     }
+    var copyDiagBtn = box.querySelector('#wdCopyDiagBtn');
+    if (copyDiagBtn) {
+      copyDiagBtn.addEventListener('click', async function () {
+        var out = box.querySelector('#wdProbeNetOut');
+        copyDiagBtn.disabled = true;
+        try {
+          var vs = (wd && typeof wd.getVoiceStatus === 'function') ? await wd.getVoiceStatus() : voiceStatus;
+          var lines = [
+            'Would Discord ' + (wd && wd.version ? 'v' + wd.version : ''),
+            'Platform: ' + ((vs && vs.platformOs) || (wd && wd.platform) || 'unknown'),
+            'Engine: ' + ((vs && vs.engineLabel) || 'none'),
+            'Voice active: ' + (vs && vs.active ? 'yes' : 'no'),
+            'Strategy: ' + ((vs && vs.strategyId) || 'n/a'),
+            'DoH: ' + ((vs && vs.dohProvider) || 'n/a'),
+            'TLS split: ' + ((vs && vs.tlsSplitMode) || 'n/a'),
+            'Proxy port: ' + (proxyPort || 'direct'),
+            'Theme: ' + currentTheme()
+          ];
+          if (vs && vs.lastError) lines.push('Last error: ' + String(vs.lastError).slice(0, 160));
+          var diagText = lines.join('\n');
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(diagText);
+          }
+          if (out) { out.style.color = '#8dd1b0'; out.textContent = 'Диагностика скопирована (без токенов и личных данных).'; }
+        } catch (e) {
+          if (out) { out.style.color = '#ff8a95'; out.textContent = 'Не удалось скопировать диагностику.'; }
+        } finally {
+          copyDiagBtn.disabled = false;
+        }
+      });
+    }
+    var customCssApply = box.querySelector('#wdCustomCssApply');
+    if (customCssApply) {
+      customCssApply.addEventListener('click', function () {
+        applyChanges();
+        var msg = box.querySelector('#wdCfgMsg');
+        if (msg) { msg.style.color = '#8dd1b0'; msg.textContent = 'CSS применён!'; }
+      });
+    }
     var probeNetBtn = box.querySelector('#wdProbeNetBtn');
     if (probeNetBtn && wd && typeof wd.probeNetwork === 'function') {
       probeNetBtn.addEventListener('click', async function () {
@@ -783,7 +857,14 @@
             var safePatch = {};
             if (typeof parsed.enabled === 'boolean') safePatch.enabled = parsed.enabled;
             if (typeof parsed.showRegDate === 'boolean') safePatch.showRegDate = parsed.showRegDate;
-            if (typeof parsed.theme === 'string' && ['material3', 'liquidGlass', 'fluent', 'viceCity', 'off'].indexOf(parsed.theme) !== -1) {
+            if (typeof parsed.showUserId === 'boolean') safePatch.showUserId = parsed.showUserId;
+            if (typeof parsed.noBlur === 'boolean') safePatch.noBlur = parsed.noBlur;
+            if (typeof parsed.noAnim === 'boolean') safePatch.noAnim = parsed.noAnim;
+            else if (typeof parsed.reduceMotion === 'boolean') safePatch.noAnim = parsed.reduceMotion;
+            if (typeof parsed.compactMode === 'boolean') safePatch.compactMode = parsed.compactMode;
+            else if (typeof parsed.messageDensity === 'string') safePatch.compactMode = parsed.messageDensity === 'compact';
+            if (typeof parsed.customCss === 'string') safePatch.customCss = parsed.customCss.slice(0, 32768);
+            if (typeof parsed.theme === 'string' && ['material3', 'liquidGlass', 'fluent', 'viceCity', 'amoled', 'off'].indexOf(parsed.theme) !== -1) {
               safePatch.theme = parsed.theme;
             }
             if (typeof parsed.accentColor === 'string' && (parsed.accentColor === '' || /^#[0-9a-f]{6}$/i.test(parsed.accentColor))) {
@@ -865,32 +946,51 @@
       });
     }
     var msgLogSearch = box.querySelector('#wdMsgLogSearch');
-    if (msgLogSearch) {
-      msgLogSearch.addEventListener('input', function () {
-        var q = (msgLogSearch.value || '').trim().toLowerCase();
-        var countMatches = function (sel) {
-          var host = box.querySelector(sel);
-          if (!host) return { shown: 0, total: 0 };
-          var items = host.querySelectorAll('[data-wd-log-item]');
-          var shown = 0;
-          items.forEach(function (item) {
-            var hay = item.getAttribute('data-wd-log-q') || '';
-            var match = !q || hay.indexOf(q) !== -1;
-            item.style.display = match ? '' : 'none';
-            if (match) shown++;
-          });
-          return { shown: shown, total: items.length };
-        };
-        var delM = countMatches('#wdMsgLogDelList');
-        var edM = countMatches('#wdMsgLogEditList');
-        var delCnt = box.querySelector('#wdMsgLogDelCount');
-        var edCnt = box.querySelector('#wdMsgLogEditCount');
-        var delAll = (ml && typeof ml.getDeleted === 'function') ? ml.getDeleted().length : delM.total;
-        var edAll = (ml && typeof ml.getEdits === 'function') ? ml.getEdits().length : edM.total;
-        if (delCnt) delCnt.textContent = q ? ('Удалённые (' + delM.shown + '/' + delAll + ')') : ('Удалённые (' + delAll + ')');
-        if (edCnt) edCnt.textContent = q ? ('Изменённые (' + edM.shown + '/' + edAll + ')') : ('Изменённые (' + edAll + ')');
-      });
+    var activeLogFilter = 'all';
+    function applyLogFilters() {
+      var q = msgLogSearch ? (msgLogSearch.value || '').trim().toLowerCase() : '';
+      var countMatches = function (sel) {
+        var host = box.querySelector(sel);
+        if (!host) return { shown: 0, total: 0 };
+        var items = host.querySelectorAll('[data-wd-log-item]');
+        var shown = 0;
+        items.forEach(function (item) {
+          var hay = item.getAttribute('data-wd-log-q') || '';
+          var kind = item.getAttribute('data-wd-log-kind') || '';
+          var hasAtt = item.getAttribute('data-wd-log-has-att') === '1';
+          var matchQ = !q || hay.indexOf(q) !== -1;
+          var matchF = activeLogFilter === 'all'
+            || (activeLogFilter === 'del' && kind === 'del')
+            || (activeLogFilter === 'edit' && kind === 'edit')
+            || (activeLogFilter === 'att' && hasAtt);
+          var match = matchQ && matchF;
+          item.style.display = match ? '' : 'none';
+          if (match) shown++;
+        });
+        return { shown: shown, total: items.length };
+      };
+      var delM = countMatches('#wdMsgLogDelList');
+      var edM = countMatches('#wdMsgLogEditList');
+      var delCnt = box.querySelector('#wdMsgLogDelCount');
+      var edCnt = box.querySelector('#wdMsgLogEditCount');
+      var delAll = (ml && typeof ml.getDeleted === 'function') ? ml.getDeleted().length : delM.total;
+      var edAll = (ml && typeof ml.getEdits === 'function') ? ml.getEdits().length : edM.total;
+      var filtered = Boolean(q || activeLogFilter !== 'all');
+      if (delCnt) delCnt.textContent = filtered ? ('Удалённые (' + delM.shown + '/' + delAll + ')') : ('Удалённые (' + delAll + ')');
+      if (edCnt) edCnt.textContent = filtered ? ('Изменённые (' + edM.shown + '/' + edAll + ')') : ('Изменённые (' + edAll + ')');
     }
+    if (msgLogSearch) {
+      msgLogSearch.addEventListener('input', applyLogFilters);
+    }
+    box.querySelectorAll('[data-wd-log-filter]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        activeLogFilter = btn.getAttribute('data-wd-log-filter') || 'all';
+        box.querySelectorAll('[data-wd-log-filter]').forEach(function (b) {
+          b.classList.toggle('wd-active', b === btn);
+        });
+        applyLogFilters();
+      });
+    });
     box.querySelectorAll('[data-wd-copy-text]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var text = btn.getAttribute('data-wd-copy-text') || '';

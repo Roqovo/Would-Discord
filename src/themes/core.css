@@ -107,3 +107,46 @@ html[data-wd-theme] ::-webkit-scrollbar-thumb:hover { background-color: color-mi
 @media (prefers-reduced-motion: reduce) {
   html[data-wd-theme] * { transition-duration: 0s !important; animation-duration: 0s !important; }
 }
+
+/* Оптимизация для слабых ПК: отключение размытия (GPU) */
+html[data-wd-no-blur="1"] *,
+html[data-wd-no-blur="1"] *::before,
+html[data-wd-no-blur="1"] *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-wd-no-blur="1"][data-wd-theme="liquidGlass"] [class*="channelTextArea_"],
+html[data-wd-no-blur="1"][data-wd-theme="liquidGlass"] [class*="popout_"],
+html[data-wd-no-blur="1"][data-wd-theme="liquidGlass"] [class*="menu_"],
+html[data-wd-no-blur="1"][data-wd-theme="liquidGlass"] [class*="modal_"][role="dialog"],
+html[data-wd-no-blur="1"][data-wd-theme="liquidGlass"] .wd-ms-modal {
+  background: #141a29 !important;
+}
+html[data-wd-no-blur="1"][data-wd-theme="fluent"] [class*="popout_"],
+html[data-wd-no-blur="1"][data-wd-theme="fluent"] [class*="menu_"],
+html[data-wd-no-blur="1"][data-wd-theme="fluent"] [class*="modal_"][role="dialog"] {
+  background: #242424 !important;
+}
+
+/* Оптимизация: отключение лишних анимаций и градиентных переливов */
+html[data-wd-no-anim="1"] *,
+html[data-wd-no-anim="1"] *::before,
+html[data-wd-no-anim="1"] *::after {
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
+}
+
+/* Компактный режим чата (больше сообщений на экране) */
+html[data-wd-compact="1"] [class*="message_"][class*="cozyMessage_"] {
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+  min-height: 1.5rem !important;
+}
+html[data-wd-compact="1"] [class*="message_"][class*="groupStart_"] {
+  margin-top: 6px !important;
+}
+html[data-wd-compact="1"] [class*="channel_"] [class*="link_"] {
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}

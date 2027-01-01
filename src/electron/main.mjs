@@ -1102,15 +1102,20 @@ function sanitizeMessageLogEntry(rec, kind) {
 
 function sanitizeProfileStyleConfig(raw) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const validThemes = new Set(["material3", "liquidGlass", "fluent", "viceCity", "off"]);
+    const validThemes = new Set(["material3", "liquidGlass", "fluent", "viceCity", "amoled", "off"]);
     const theme = typeof raw.theme === "string" && validThemes.has(raw.theme) ? raw.theme : "material3";
     const accentColor = typeof raw.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(raw.accentColor.trim())
         ? raw.accentColor.trim().toLowerCase()
         : "";
+    const customCss = typeof raw.customCss === "string" ? raw.customCss.slice(0, 32 * 1024) : "";
     const out = {
         enabled: raw.enabled !== false,
         showRegDate: raw.showRegDate !== false,
         showUserId: Boolean(raw.showUserId),
+        noBlur: Boolean(raw.noBlur),
+        noAnim: Boolean(raw.noAnim),
+        compactMode: Boolean(raw.compactMode),
+        customCss,
         theme,
         accentColor,
         everyone: sanitizePlainObj(raw.everyone),

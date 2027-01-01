@@ -471,9 +471,21 @@ async function testProfileStyle() {
     assert.equal(diskCfg.theme, "liquidGlass", "setTheme must persist to IPC disk storage");
 
     const obsBefore = { observes: obsStats.observes, disconnects: obsStats.disconnects };
-    ps.setConfig({ accentColor: "#f23044", users: { "444444444444444444": null, "@me": { frame: "gold" } } });
+    ps.setConfig({
+        theme: "amoled",
+        accentColor: "#f23044",
+        noBlur: true,
+        noAnim: true,
+        compactMode: true,
+        customCss: ".demo-wd { opacity: 1; }",
+        users: { "444444444444444444": null, "@me": { frame: "gold" } }
+    });
     assert.equal(obsStats.disconnects, obsBefore.disconnects, "setConfig must redraw in-place without tearing down MutationObserver");
     assert.equal(obsStats.observes, obsBefore.observes, "setConfig must not recreate MutationObserver");
+    assert.equal(docEl.dataset.wdTheme, "amoled", "AMOLED theme must apply");
+    assert.equal(docEl.dataset.wdNoBlur, "1", "noBlur must set data-wd-no-blur=1");
+    assert.equal(docEl.dataset.wdNoAnim, "1", "noAnim must set data-wd-no-anim=1");
+    assert.equal(docEl.dataset.wdCompact, "1", "compactMode must set data-wd-compact=1");
     assert.equal(docEl.style.getPropertyValue("--wd-accent"), "#f23044");
 
     ps.resetConfig();

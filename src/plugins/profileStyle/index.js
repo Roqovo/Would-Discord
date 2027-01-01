@@ -34,7 +34,11 @@
     enabled: true,
     showRegDate: true,
     showUserId: false,
-    theme: 'material3', // core + material3 | liquidGlass | fluent | viceCity
+    noBlur: false,
+    noAnim: false,
+    compactMode: false,
+    customCss: '',
+    theme: 'material3', // core + material3 | liquidGlass | fluent | viceCity | amoled
     accentColor: '', // '' = из темы, или '#f23044' и т.д.
     badgeDefs: [
       { id: 'supporter',    icon: '💎', title: 'Поддержавший', description: 'Поддержал проект (от 200 ₽ или 250 ⭐ Telegram Stars). Эксклюзивный значок профиля и градиент на ник.' },
@@ -128,6 +132,7 @@
   var running = false;
   var observer = null;
   var styleEl = null;
+  var customStyleEl = null;
   var syncTimer = null;
   var scheduled = false;
   var touched = new Set();
@@ -803,6 +808,28 @@
     }
     applyAccentColor(config.accentColor);
   }
+  function applyPerfAndCustomCss() {
+    var root = document.documentElement;
+    if (!root || !root.dataset) return;
+    if (config.noBlur) root.dataset.wdNoBlur = '1';
+    else delete root.dataset.wdNoBlur;
+    if (config.noAnim) root.dataset.wdNoAnim = '1';
+    else delete root.dataset.wdNoAnim;
+    if (config.compactMode) root.dataset.wdCompact = '1';
+    else delete root.dataset.wdCompact;
+    var cssText = typeof config.customCss === 'string' ? config.customCss.slice(0, 32768).trim() : '';
+    if (cssText && document.head) {
+      if (!customStyleEl) {
+        customStyleEl = document.createElement('style');
+        customStyleEl.id = 'wd-custom-css';
+        document.head.appendChild(customStyleEl);
+      }
+      if (customStyleEl.textContent !== cssText) customStyleEl.textContent = cssText;
+    } else if (customStyleEl) {
+      customStyleEl.remove();
+      customStyleEl = null;
+    }
+  }
   function initTheme() {
     var saved = null;
     if (hasLocalStorage()) {
@@ -812,6 +839,7 @@
     if (name && name !== 'off') document.documentElement.dataset.wdTheme = name;
     else if (name === 'off') delete document.documentElement.dataset.wdTheme;
     applyAccentColor(config.accentColor);
+    applyPerfAndCustomCss();
   }
 
   /* ---------- жизненный цикл ---------- */
@@ -858,6 +886,12 @@
     closePopup();
     clearDecorations();
     if (styleEl) { styleEl.remove(); styleEl = null; }
+    if (customStyleEl) { customStyleEl.remove(); customStyleEl = null; }
+    if (document.documentElement && document.documentElement.dataset) {
+      delete document.documentElement.dataset.wdNoBlur;
+      delete document.documentElement.dataset.wdNoAnim;
+      delete document.documentElement.dataset.wdCompact;
+    }
   }
 
   function setConfig(patch) {

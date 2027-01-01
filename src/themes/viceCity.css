@@ -47,4 +47,10 @@ html[data-wd-theme="viceCity"] [class*="modal_"][role="dialog"] {
 html[data-wd-theme="viceCity"] [class*="mention"] {
   color: var(--wd-accent-2) !important; background: color-mix(in srgb, var(--wd-accent-2) 16%, transparent) !important;
 }
-html[data-wd-theme="viceCity"] a { color: var(--wd-accent-2); }
+html[data-wd-theme="viceCity"] [class*="messageContent_"] a,
+html[data-wd-theme="viceCity"] [class*="markup_"] a,
+html[data-wd-theme="viceCity"] a[href]:not([class*="link_"]):not([class*="button_"]):not([class*="lookFilled_"]) {
+  color: var(--wd-accent-2);
+}
+html[data-wd-theme="viceCity"] .wd-ms-modal { background: #140733; border-color: var(--wd-border); }
+html[data-wd-theme="viceCity"] .wd-ms-modal .wd-ms-tabs { background: #140733; }

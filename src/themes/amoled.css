@@ -1,0 +1,49 @@
+/* AMOLED Obsidian — глубокий чёрный (#000000) для OLED-экранов и максимальной экономии энергии. */
+html[data-wd-theme="amoled"]:root {
+  --wd-accent: #f23044;
+  --wd-accent-2: #ff6b7a;
+  --wd-on-accent: #ffffff;
+  --wd-surface-0: #000000;
+  --wd-surface-1: #070709;
+  --wd-surface-2: #0a0a0d;
+  --wd-surface-3: #141419;
+  --wd-text: #f2f2f5;
+  --wd-text-muted: #9898a6;
+  --wd-border: rgba(255, 255, 255, .09);
+  --wd-radius-sm: 8px;
+  --wd-radius-md: 12px;
+  --wd-radius-lg: 18px;
+}
+html[data-wd-theme="amoled"] body,
+html[data-wd-theme="amoled"] #app-mount {
+  background: #000000 !important;
+}
+html[data-wd-theme="amoled"] [class*="channelTextArea_"] {
+  background: #101015;
+  border: 1px solid var(--wd-border);
+}
+html[data-wd-theme="amoled"] [class*="channelTextArea_"]:focus-within {
+  border-color: color-mix(in srgb, var(--wd-accent) 65%, transparent);
+}
+html[data-wd-theme="amoled"] [class*="modeSelected_"] {
+  background: color-mix(in srgb, var(--wd-accent) 18%, transparent) !important;
+  box-shadow: inset 2px 0 0 var(--wd-accent);
+}
+html[data-wd-theme="amoled"] [class*="lookFilled_"][class*="colorBrand_"] {
+  background: var(--wd-accent);
+  color: var(--wd-on-accent);
+}
+html[data-wd-theme="amoled"] [class*="popout_"],
+html[data-wd-theme="amoled"] [class*="menu_"],
+html[data-wd-theme="amoled"] [class*="modal_"][role="dialog"] {
+  background: #0d0d12;
+  border: 1px solid var(--wd-border);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .75);
+}
+html[data-wd-theme="amoled"] .wd-ms-modal {
+  background: #0a0a0e;
+  border-color: rgba(255, 255, 255, .12);
+}
+html[data-wd-theme="amoled"] .wd-ms-modal .wd-ms-tabs {
+  background: #0a0a0e;
+}

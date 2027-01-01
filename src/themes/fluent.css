@@ -38,3 +38,5 @@ html[data-wd-theme="fluent"] [class*="lookFilled_"][class*="colorBrand_"] {
 }
 html[data-wd-theme="fluent"] [class*="lookFilled_"][class*="colorBrand_"]:hover { background: color-mix(in srgb, var(--wd-accent) 85%, white); }
 html[data-wd-theme="fluent"] [class*="lookFilled_"][class*="colorBrand_"]:active { background: color-mix(in srgb, var(--wd-accent) 85%, black); }
+html[data-wd-theme="fluent"] .wd-ms-modal { background: #202020; border-color: rgba(255, 255, 255, .1); }
+html[data-wd-theme="fluent"] .wd-ms-modal .wd-ms-tabs { background: #202020; }
