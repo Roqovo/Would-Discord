@@ -1,6 +1,6 @@
 {
   "name": "would-discord",
-  "version": "0.7.18",
+  "version": "0.7.19",
   "description": "Standalone Discord client for Windows, Linux & Android with built-in DoH/TLS-Split networking, themes, and profile styles",
   "homepage": "https://github.com/Roqovo/Would-Discord",
   "author": {
