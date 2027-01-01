@@ -1481,6 +1481,7 @@ handleRecovery("would:recovery-retry", () => {
 });
 handleRecovery("would:recovery-set-doh", (_ev, provider) => {
     const clean = setDohProvider(String(provider || "cloudflare"));
+    proxyServer?.flushDnsCache?.();
     saveUserSettings({ dohProvider: clean });
     return { ok: true, dohProvider: clean };
 });

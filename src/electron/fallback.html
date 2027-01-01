@@ -258,7 +258,8 @@
     gpuBtn.textContent = st.disableGpu
       ? "Включить GPU обратно (перезапуск)"
       : "Безопасный режим GPU (перезапуск)";
-    metaHint.textContent = `Would Discord v${st.version || "?"} · ${st.platformOs || "?"} · движок ${engine} · прокси порт ${st.proxyPort || "direct"} · GPU ${st.disableGpu ? "off" : "on"}`;
+    const proxyLabel = st.proxyEngine === "rust-would-net" ? "Rust would-net" : (st.proxyEngine || "JS");
+    metaHint.textContent = `Would Discord v${st.version || "?"} · ${st.platformOs || "?"} · движок ${engine} · прокси ${proxyLabel} (${st.proxyPort || "direct"}) · GPU ${st.disableGpu ? "off" : "on"}`;
   }
 
   async function syncState() {
