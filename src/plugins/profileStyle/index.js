@@ -558,7 +558,8 @@
     if (!n) return;
     var safeFont = sanitizeFontFamily(n.font);
     if (safeFont) el.style.fontFamily = safeFont;
-    if (Array.isArray(n.gradient) && n.gradient.length > 1) {
+    var isSupporter = Array.isArray(s.badges) && s.badges.indexOf('supporter') !== -1;
+    if (isSupporter && Array.isArray(n.gradient) && n.gradient.length > 1) {
       var colors = n.gradient.map(function (c) { return sanitizeCssColor(c, ''); }).filter(Boolean);
       if (colors.length > 1) {
         if (n.animate) colors.push(colors[0]);

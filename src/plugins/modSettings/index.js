@@ -556,14 +556,17 @@
       '<div class="wd-ms-sec" data-wd-sec="nick">' +
         '<h3>Никнейм</h3>' +
         '<div class="wd-ms-row"><span>Шрифт ника</span><select id="wdFontSel">' + fontOptions + '</select></div>' +
-        '<div class="wd-ms-row"><span>Градиент (цвет 1 / цвет 2)</span><div style="display:flex;gap:8px;align-items:center"><input id="wdGrad1" type="color" value="' + escHtml(me.nick.gradient[0]) + '"><input id="wdGrad2" type="color" value="' + escHtml(me.nick.gradient[1]) + '"></div></div>' +
-        '<div class="wd-ms-row"><span>Угол градиента</span><select id="wdGradAngle">' +
+        (hasSupporter
+          ? ''
+          : '<div style="font-size:11px;color:#ffd54a;margin:4px 0 6px">💎 Градиент ника доступен только пользователям со значком «Поддержавший» (@Would_support).</div>') +
+        '<div class="wd-ms-row"' + (hasSupporter ? '' : ' style="opacity:.55"') + '><span>Градиент (цвет 1 / цвет 2)</span><div style="display:flex;gap:8px;align-items:center"><input id="wdGrad1" type="color" value="' + escHtml(me.nick.gradient[0]) + '"' + (hasSupporter ? '' : ' disabled') + '><input id="wdGrad2" type="color" value="' + escHtml(me.nick.gradient[1]) + '"' + (hasSupporter ? '' : ' disabled') + '></div></div>' +
+        '<div class="wd-ms-row"' + (hasSupporter ? '' : ' style="opacity:.55"') + '><span>Угол градиента</span><select id="wdGradAngle"' + (hasSupporter ? '' : ' disabled') + '>' +
           [0, 45, 90, 135, 180].map(function (ang) {
             var curAng = Number.isFinite(Number(me.nick.angle)) ? Number(me.nick.angle) : 90;
             return '<option value="' + ang + '"' + (curAng === ang ? ' selected' : '') + '>' + ang + '°</option>';
           }).join('') +
         '</select></div>' +
-        '<div class="wd-ms-row"><span>Анимация перелива градиента</span><input id="wdGradAnim" type="checkbox"' + (me.nick.animate ? ' checked' : '') + '></div>' +
+        '<div class="wd-ms-row"' + (hasSupporter ? '' : ' style="opacity:.55"') + '><span>Анимация перелива градиента</span><input id="wdGradAnim" type="checkbox"' + (me.nick.animate ? ' checked' : '') + (hasSupporter ? '' : ' disabled') + '></div>' +
       '</div>' +
       '<div class="wd-ms-sec" data-wd-sec="badges">' +
         '<h3>Значки профиля</h3>' +
