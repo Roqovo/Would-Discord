@@ -249,9 +249,13 @@
 
       var curTlsMode = voiceStatus.tlsSplitMode === 'multi_record' ? 'multi_record' : 'sni_record';
       var curDoh = voiceStatus.dohProvider || 'cloudflare';
+      var isRustProxy = voiceStatus.proxyEngine === 'rust-would-net';
+      var proxyEngineLabel = isRustProxy ? 'Rust (would-net)' : 'JS fallback (tls-split)';
+      var proxyEngineColor = isRustProxy ? '#8dd1b0' : '#f4c974';
       voiceSecHtml =
         '<div class="wd-ms-sec" data-wd-sec="voice">' +
           '<h3>Голосовые каналы и сеть (без VPN)</h3>' +
+          '<div class="wd-ms-row"><span>Сетевое ядро (прокси)</span><strong style="color:' + proxyEngineColor + '">' + escHtml(proxyEngineLabel) + '</strong></div>' +
           '<div class="wd-ms-row"><span>Статус обхода UDP</span><strong id="wdVoiceState" style="color:' + statusColor + '">' + escHtml(statusText) + '</strong></div>' +
           '<div class="wd-ms-row"><span>Стратегия</span><select id="wdVoiceStrat">' + stratOpts + '</select></div>' +
           '<div class="wd-ms-row"><span>DNS-over-HTTPS (DoH)</span><select id="wdDohSel">' +
@@ -729,6 +733,7 @@
           var lines = [
             'Would Discord ' + (wd && wd.version ? 'v' + wd.version : ''),
             'Platform: ' + ((vs && vs.platformOs) || (wd && wd.platform) || 'unknown'),
+            'Proxy engine: ' + ((vs && vs.proxyEngine) || 'unknown'),
             'Engine: ' + ((vs && vs.engineLabel) || 'none'),
             'Voice active: ' + (vs && vs.active ? 'yes' : 'no'),
             'Strategy: ' + ((vs && vs.strategyId) || 'n/a'),

@@ -601,6 +601,7 @@ async function buildRecoveryStatePayload() {
         engineName: VOICE_ENGINE_NAME,
         voiceActive: alive,
         dohProvider: getDohProvider(),
+        proxyEngine: proxyServer?.engine || "js-tls-split",
         tlsSplitMode: proxyServer?.getTlsSplitMode?.() || settings.tlsSplitMode || "sni_record",
         proxyPort: proxyServer?.port && proxyServer?.isTlsSplitEnabled?.() ? proxyServer.port : null,
         disableGpu: disableGpuBoot || Boolean(settings.disableGpu),
@@ -1010,6 +1011,7 @@ async function getVoiceStatus() {
         elevateHint: VOICE_ELEVATE_HINT,
         platformOs: process.platform,
         dohProvider: getDohProvider(),
+        proxyEngine: proxyServer?.engine || "js-tls-split",
         tlsSplitMode: proxyServer?.getTlsSplitMode?.() || settings.tlsSplitMode || "sni_record",
         strategies: ZAPRET_STRATEGIES.map((s) => ({ id: s.id, name: s.name }))
     };
@@ -1503,6 +1505,7 @@ handleRecovery("would:recovery-diagnostics", async () => {
         chrome: process.versions.chrome,
         engine: VOICE_ENGINE_NAME,
         dohProvider: getDohProvider(),
+        proxyEngine: proxyServer?.engine || "js-tls-split",
         tlsSplitMode: proxyServer?.getTlsSplitMode?.() || settings.tlsSplitMode || "sni_record",
         disableGpu: disableGpuBoot || Boolean(settings.disableGpu),
         lastLoadError: lastLoadErrorText || null,
