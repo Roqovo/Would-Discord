@@ -10,7 +10,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -38,6 +40,7 @@ class WouldTlsSplitProxy {
         private const val CONNECT_TIMEOUT_MS = 6_000
         private const val HELLO_TIMEOUT_MS = 8_000
         private const val IDLE_TIMEOUT_MS = 120_000
+        private val WHITESPACE_RE = Regex("\\s+")
 
         /**
          * Finds a safe byte offset inside a TLS ClientHello handshake payload
@@ -191,9 +194,14 @@ class WouldTlsSplitProxy {
     private val running = AtomicBoolean(false)
     private val activeTunnels = AtomicInteger(0)
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
-    private val pool = Executors.newCachedThreadPool { r ->
-        Thread(r, "WouldTlsSplitWorker").apply { isDaemon = true }
-    }
+    private val pool = ThreadPoolExecutor(
+        0,
+        MAX_ACTIVE_TUNNELS * 2 + 16,
+        60L,
+        TimeUnit.SECONDS,
+        SynchronousQueue(),
+        { r -> Thread(r, "WouldTlsSplitWorker").apply { isDaemon = true } },
+    )
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -258,14 +266,20 @@ class WouldTlsSplitProxy {
         while (running.get() && !srv.isClosed) {
             try {
                 val client = srv.accept()
-                if (activeTunnels.get() >= MAX_ACTIVE_TUNNELS) {
+                if (activeTunnels.incrementAndGet() > MAX_ACTIVE_TUNNELS) {
+                    activeTunnels.decrementAndGet()
                     runCatching {
                         client.getOutputStream().write("HTTP/1.1 503 Service Unavailable\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
                         client.close()
                     }
                     continue
                 }
-                pool.execute { handleClient(client) }
+                try {
+                    pool.execute { handleClient(client) }
+                } catch (_: Throwable) {
+                    activeTunnels.decrementAndGet()
+                    runCatching { client.close() }
+                }
             } catch (t: Throwable) {
                 if (!running.get() || srv.isClosed) break
             }
@@ -273,7 +287,6 @@ class WouldTlsSplitProxy {
     }
 
     private fun handleClient(client: Socket) {
-        activeTunnels.incrementAndGet()
         activeSockets.add(client)
         var upstream: Socket? = null
         try {
@@ -289,7 +302,7 @@ class WouldTlsSplitProxy {
             } else {
                 String(headerBytes, StandardCharsets.US_ASCII)
             }
-            val parts = requestLine.trim().split(Regex("\\s+"))
+            val parts = requestLine.trim().split(WHITESPACE_RE)
             if (parts.size < 2 || !parts[0].equals("CONNECT", ignoreCase = true)) {
                 clientOut.write("HTTP/1.1 405 Method Not Allowed\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
                 clientOut.flush()
