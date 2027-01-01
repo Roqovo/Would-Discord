@@ -171,6 +171,7 @@ function forwardWithTlsSplit(clientSocket, upstreamSocket, head, splitMode = "sn
         clearHelloTimer();
         buffer = null;
         clientSocket.removeListener("data", onFirstData);
+        clientSocket.removeListener("end", onEarlyEnd);
         if (extra && extra.length > 0 && !upstreamSocket.destroyed) {
             upstreamSocket.write(extra);
         }
@@ -179,6 +180,7 @@ function forwardWithTlsSplit(clientSocket, upstreamSocket, head, splitMode = "sn
             upstreamSocket.pipe(clientSocket);
         }
     };
+    const onEarlyEnd = () => pipeRest(buffer);
 
     const onFirstData = (chunk) => {
         if (settled) return;
@@ -215,6 +217,7 @@ function forwardWithTlsSplit(clientSocket, upstreamSocket, head, splitMode = "sn
         clearHelloTimer();
         buffer = null;
         clientSocket.removeListener("data", onFirstData);
+        clientSocket.removeListener("end", onEarlyEnd);
         clientSocket.pause();
 
         const writeSequence = (chunks, trailingRest, delayMs) => {
@@ -270,6 +273,7 @@ function forwardWithTlsSplit(clientSocket, upstreamSocket, head, splitMode = "sn
     if (!settled) {
         clientHelloTimer = setTimeout(() => pipeRest(buffer), 10_000);
         clientSocket.once("close", clearHelloTimer);
+        clientSocket.once("end", onEarlyEnd);
         clientSocket.on("data", onFirstData);
     }
 }

@@ -299,6 +299,35 @@ async function testMessageLogger() {
     assert.equal(ml2.getDeleted().find((r) => r.messageId === "200000000000000020").raw.content, "[стикер: WaveCat]", "Reinjected sticker snapshot must preserve sticker label");
     assert.equal(ml2.getDeleted().find((r) => r.messageId === "200000000000000021").content, "[эмбед: Release Note]");
     assert.equal(ml2.getDeleted().find((r) => r.messageId === "200000000000000021").raw.content, "[эмбед: Release Note]", "Reinjected embed snapshot must preserve embed title");
+
+    // Partial MESSAGE_UPDATE (no author / attachments) must preserve original raw author & attachments on delete
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_CREATE",
+        channelId: "100000000000000001",
+        message: {
+            id: "200000000000000022",
+            channel_id: "100000000000000001",
+            content: "before edit",
+            author: { id: "300000000000000004", username: "carol" },
+            attachments: [{ id: "400000000000000001", filename: "shot.png", url: "https://cdn.discordapp.com/attachments/1/2/shot.png", size: 1234 }]
+        }
+    });
+    fakeDispatcher.dispatch({
+        type: "MESSAGE_UPDATE",
+        channelId: "100000000000000001",
+        message: {
+            id: "200000000000000022",
+            channel_id: "100000000000000001",
+            content: "after edit"
+        }
+    });
+    fakeDispatcher.dispatch({ type: "MESSAGE_DELETE", channelId: "100000000000000001", id: "200000000000000022" });
+    const editedThenDel = ml2.getDeleted().find((r) => r.messageId === "200000000000000022");
+    assert.equal(editedThenDel.content, "after edit");
+    assert.equal(editedThenDel.raw.author.id, "300000000000000004", "Partial MESSAGE_UPDATE must preserve author.id");
+    assert.equal(editedThenDel.raw.author.username, "carol", "Partial MESSAGE_UPDATE must preserve author.username");
+    assert.equal(editedThenDel.raw.attachments.length, 1, "Partial MESSAGE_UPDATE must preserve attachments");
+
     assert.equal(ml2.removeDeleted("not-a-snowflake"), false, "removeDeleted must reject non-snowflake selector input");
     assert.equal(ml2.removeEdit("bad'selector", 0), false, "removeEdit must reject non-snowflake selector input");
 

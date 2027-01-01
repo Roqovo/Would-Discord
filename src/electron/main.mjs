@@ -977,7 +977,8 @@ handleTrusted("would:save-user-plugins", (_ev, list) => {
                 name: p.name.trim().slice(0, 64) || "Plugin",
                 description: typeof p.description === "string" ? p.description.slice(0, 200) : "",
                 enabled: Boolean(p.enabled),
-                code: p.code
+                code: p.code,
+                ...(typeof p.createdAt === "string" && p.createdAt.length <= 64 ? { createdAt: p.createdAt } : {})
             }))
         : [];
     writeFileAtomicSync(USER_PLUGINS_FILE, JSON.stringify(clean, null, 2));

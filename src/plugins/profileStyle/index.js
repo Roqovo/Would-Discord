@@ -609,6 +609,7 @@
     if (refs.length) {
       if (getComputedStyle(nickEl).display === 'block') {
         nickEl.style.display = 'inline-block';
+        mark(nickEl);
       }
       var row = document.createElement('span');
       row.className = 'wd-badges-inline';

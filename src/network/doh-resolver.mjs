@@ -147,8 +147,36 @@ export async function resolveHost(hostname, timeoutMs = 3500) {
                     signal: controller.signal
                 });
                 if (!res.ok) continue;
-                const rawText = await res.text();
-                if (rawText.length > 65536) continue;
+                const MAX_DOH_BYTES = 65536;
+                const contentLen = Number(res.headers.get("content-length") || 0);
+                if (contentLen > MAX_DOH_BYTES) {
+                    try { await res.body?.cancel(); } catch {}
+                    continue;
+                }
+                let rawText = "";
+                if (res.body && typeof res.body.getReader === "function") {
+                    const reader = res.body.getReader();
+                    const chunks = [];
+                    let received = 0;
+                    let tooLarge = false;
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        const buf = Buffer.from(value);
+                        received += buf.length;
+                        if (received > MAX_DOH_BYTES) {
+                            tooLarge = true;
+                            try { await reader.cancel(); } catch {}
+                            break;
+                        }
+                        chunks.push(buf);
+                    }
+                    if (tooLarge) continue;
+                    rawText = Buffer.concat(chunks, received).toString("utf8");
+                } else {
+                    rawText = await res.text();
+                    if (Buffer.byteLength(rawText, "utf8") > MAX_DOH_BYTES) continue;
+                }
                 const json = JSON.parse(rawText);
                 const answers = Array.isArray(json?.Answer) ? json.Answer : [];
                 const record = answers.find((a) => a.type === 1 && net.isIPv4(a.data) && !isPrivateOrReservedIp(a.data));

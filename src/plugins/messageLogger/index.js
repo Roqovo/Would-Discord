@@ -606,7 +606,7 @@
 
       if (state.enabled && hasContentField && prev && prev.content && newContent && prev.content !== newContent) {
         var editRec = {
-          channelId: cid,
+          channelId: effUpdCid,
           messageId: mid,
           authorName: clampStr(newAuthor, MAX_AUTHOR_LEN) || 'Пользователь',
           oldContent: clampStr(prev.content, MAX_CONTENT_LEN),
@@ -619,8 +619,17 @@
         persistState();
         scheduleDomScan();
       }
-      var nextRaw = sanitizeRawMessage(msg, cid) || (prev && prev.raw ? Object.assign({}, prev.raw, { content: newContent }) : null);
-      cacheSet(mid, { channelId: cid, authorName: newAuthor, content: newContent, raw: nextRaw });
+      var mergedMsg = (prev && prev.raw)
+        ? Object.assign({}, prev.raw, msg, {
+          channel_id: effUpdCid || prev.raw.channel_id,
+          content: hasContentField ? msg.content : prev.raw.content,
+          author: msg.author || prev.raw.author,
+          attachments: Array.isArray(msg.attachments) ? msg.attachments : prev.raw.attachments,
+          timestamp: (typeof msg.timestamp === 'string' && msg.timestamp) ? msg.timestamp : prev.raw.timestamp
+        })
+        : msg;
+      var nextRaw = sanitizeRawMessage(mergedMsg, effUpdCid) || (prev && prev.raw ? Object.assign({}, prev.raw, { content: newContent }) : null);
+      cacheSet(mid, { channelId: effUpdCid, authorName: newAuthor, content: newContent, raw: nextRaw });
       return false;
     }
 
