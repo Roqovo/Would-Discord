@@ -88,6 +88,7 @@ pub extern "system" fn Java_xyz_would_discord_WouldNetRustBridge_nativeStartProx
         split_mode,
         split_all_https: split_all_https == JNI_TRUE,
         domains: default_domains(),
+        external_resolver: None,
     };
     match start_proxy(cfg) {
         Ok(handle) => {
