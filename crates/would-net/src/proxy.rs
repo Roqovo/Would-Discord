@@ -1,11 +1,12 @@
 //! Lightweight pure-Rust HTTP CONNECT proxy with SSRF IP guards and TLS SNI splitting.
 
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::domains::is_discord_host;
 use crate::ip_guard::is_private_or_reserved_addr;
@@ -18,14 +19,82 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IO_TIMEOUT: Duration = Duration::from_secs(120);
 const SPLIT_DELAY: Duration = Duration::from_millis(2);
 
+/// Callback-based DNS resolver (e.g. DoH RPC over stdout/stdin to parent process).
+pub type ExternalResolverFn = Arc<dyn Fn(&str) -> Option<IpAddr> + Send + Sync + 'static>;
+
+/// Pending-request table for stdout/stdin DoH RPC (`resolve` / `resolved <id> <ip|->`).
+#[derive(Default)]
+pub struct ResolveBridge {
+    next_id: AtomicU64,
+    pending: Mutex<HashMap<u64, Option<Option<IpAddr>>>>,
+    cv: Condvar,
+    closed: AtomicBool,
+}
+
+impl ResolveBridge {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Registers a new request id and returns it.
+    pub fn begin(&self) -> u64 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Ok(mut map) = self.pending.lock() {
+            map.insert(id, None);
+        }
+        id
+    }
+
+    /// Completes a pending request with `Some(ip)` or `None` on failure.
+    pub fn complete(&self, id: u64, ip: Option<IpAddr>) {
+        if let Ok(mut map) = self.pending.lock() {
+            if let Some(slot) = map.get_mut(&id) {
+                *slot = Some(ip);
+                self.cv.notify_all();
+            }
+        }
+    }
+
+    /// Waits up to `timeout` for `id` to be completed.
+    pub fn wait(&self, id: u64, timeout: Duration) -> Option<IpAddr> {
+        let deadline = Instant::now() + timeout;
+        let mut map = self.pending.lock().ok()?;
+        loop {
+            if let Some(Some(result)) = map.get(&id).copied() {
+                map.remove(&id);
+                return result;
+            }
+            if self.closed.load(Ordering::Relaxed) {
+                map.remove(&id);
+                return None;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                map.remove(&id);
+                return None;
+            }
+            let (next_map, _) = self.cv.wait_timeout(map, deadline - now).ok()?;
+            map = next_map;
+        }
+    }
+
+    /// Marks the bridge closed and wakes all waiting threads.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.cv.notify_all();
+    }
+}
+
 /// Configuration for `start_proxy`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ProxyConfig {
     pub listen_host: String,
     pub listen_port: u16,
     pub split_mode: SplitMode,
     pub split_all_https: bool,
     pub domains: Vec<String>,
+    /// Optional external resolver (used for DoH over IPC when `--external-dns` is enabled).
+    pub external_resolver: Option<ExternalResolverFn>,
 }
 
 /// Running proxy handle with dynamic mode switching and graceful shutdown.
@@ -157,8 +226,20 @@ fn write_http_response(stream: &mut TcpStream, status: &str) {
     let _ = stream.flush();
 }
 
-fn resolve_public_addr(host: &str, port: u16) -> Option<SocketAddr> {
+fn resolve_public_addr(
+    host: &str,
+    port: u16,
+    external_resolver: Option<&ExternalResolverFn>,
+) -> Option<SocketAddr> {
     if let Ok(ip) = host.parse::<IpAddr>() {
+        return if is_private_or_reserved_addr(ip) {
+            None
+        } else {
+            Some(SocketAddr::new(ip, port))
+        };
+    }
+    if let Some(resolver) = external_resolver {
+        let ip = resolver(host)?;
         return if is_private_or_reserved_addr(ip) {
             None
         } else {
@@ -268,6 +349,7 @@ fn handle_client(
     mode: Arc<AtomicU8>,
     split_all_https: bool,
     domains: Arc<Vec<String>>,
+    external_resolver: Option<ExternalResolverFn>,
 ) {
     let _ = client.set_read_timeout(Some(CONNECT_TIMEOUT));
     let _ = client.set_write_timeout(Some(CONNECT_TIMEOUT));
@@ -301,7 +383,7 @@ fn handle_client(
             return;
         }
     }
-    let Some(upstream_addr) = resolve_public_addr(&host, port) else {
+    let Some(upstream_addr) = resolve_public_addr(&host, port, external_resolver.as_ref()) else {
         write_http_response(&mut client, "502 Bad Gateway");
         return;
     };
@@ -340,6 +422,7 @@ pub fn start_proxy(config: ProxyConfig) -> io::Result<ProxyHandle> {
     let mode_bg = Arc::clone(&mode);
     let domains_bg = Arc::clone(&domains);
     let active_bg = Arc::clone(&active);
+    let external_resolver_bg = config.external_resolver;
     let split_all_https = config.split_all_https;
 
     let thread = thread::spawn(move || {
@@ -357,9 +440,10 @@ pub fn start_proxy(config: ProxyConfig) -> io::Result<ProxyHandle> {
             let active_conn = Arc::clone(&active_bg);
             let mode_conn = Arc::clone(&mode_bg);
             let domains_conn = Arc::clone(&domains_bg);
+            let resolver_conn = external_resolver_bg.clone();
             active_conn.fetch_add(1, Ordering::Relaxed);
             thread::spawn(move || {
-                handle_client(client, mode_conn, split_all_https, domains_conn);
+                handle_client(client, mode_conn, split_all_https, domains_conn, resolver_conn);
                 active_conn.fetch_sub(1, Ordering::Relaxed);
             });
         }
@@ -396,6 +480,7 @@ mod tests {
             split_mode: SplitMode::SniRecord,
             split_all_https: false,
             domains: vec!["discord.com".into()],
+            external_resolver: None,
         })
         .expect("proxy must bind");
 
@@ -406,5 +491,31 @@ mod tests {
         sock.read_to_string(&mut resp).expect("read");
         assert!(resp.starts_with("HTTP/1.1 403"), "unexpected: {resp}");
         handle.stop();
+    }
+
+    #[test]
+    fn external_resolver_rejects_poisoned_private_ip() {
+        let bad_ip: IpAddr = "127.0.0.1".parse().unwrap();
+        let ext: ExternalResolverFn = Arc::new(move |_| Some(bad_ip));
+        assert_eq!(resolve_public_addr("discord.com", 443, Some(&ext)), None);
+
+        let good_ip: IpAddr = "162.159.137.232".parse().unwrap();
+        let ext_ok: ExternalResolverFn = Arc::new(move |_| Some(good_ip));
+        assert_eq!(
+            resolve_public_addr("discord.com", 443, Some(&ext_ok)),
+            Some(SocketAddr::new(good_ip, 443))
+        );
+    }
+
+    #[test]
+    fn resolve_bridge_roundtrip() {
+        let bridge = ResolveBridge::new();
+        let id = bridge.begin();
+        let b2 = Arc::clone(&bridge);
+        let t = thread::spawn(move || {
+            b2.complete(id, "162.159.138.232".parse().ok());
+        });
+        assert_eq!(bridge.wait(id, Duration::from_secs(5)), "162.159.138.232".parse().ok());
+        t.join().unwrap();
     }
 }
