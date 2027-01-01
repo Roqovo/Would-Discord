@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { startAppServer } from "../src/launcher/app.mjs";
 import { clearDohCache, getDohProvider, isDiscordHost, resolveHost, setDohProvider } from "../src/network/doh-resolver.mjs";
 import { isPrivateOrReservedIp } from "../src/network/ip-guard.mjs";
@@ -8,10 +11,13 @@ import {
     buildIptablesSpec,
     buildLinuxGuardScript,
     buildNftablesRuleset,
+    clearLinuxDetectionCache,
+    detectLinuxPolkitAgent,
     getCleanLinuxEnv,
     getLinuxNfqwsArch,
     portsToIptablesMultiport,
     portsToNftSet,
+    readLogTail,
     shQuote
 } from "../src/network/linux-nfqws.mjs";
 import { probeDiscordConnectivity } from "../src/network/prober.mjs";
@@ -235,8 +241,12 @@ async function runTests() {
     assert.equal(guard.includes("\r"), false, "Linux guard script must use LF line endings only");
     assert.match(guard, /trap '' HUP/);
     assert.match(guard, /trap cleanup EXIT INT TERM/);
+    assert.match(guard, /OLD_GUARD_PID=/);
+    assert.match(guard, /CUR_PID=/);
     assert.match(guard, /modprobe nfnetlink_queue/);
-    assert.match(guard, /chmod 0755 "\$WORK"/);
+    assert.match(guard, /for BASE_RUN in \/run \/tmp \/var\/tmp;/);
+    assert.match(guard, /chmod 0755 "\$CAND_WORK"/);
+    assert.match(guard, /GUARD_ERR:discord-domains\.txt missing/);
     assert.match(guard, /chmod 0644 "\$WORK\/discord-domains\.txt"/);
     assert.match(guard, /GUARD_PID_FILE=/);
     assert.match(guard, /IPT_RAW_CHAIN=/);
@@ -256,7 +266,21 @@ async function runTests() {
     assert.equal(cleanEnv.LD_LIBRARY_PATH, undefined, "AppImage LD_LIBRARY_PATH must be stripped for system binaries");
     assert.equal(cleanEnv.LD_PRELOAD, undefined, "AppImage LD_PRELOAD must be stripped for system binaries");
     assert.equal(cleanEnv.PYTHONHOME, undefined, "AppImage PYTHONHOME must be stripped for system binaries");
-    console.log("[PASS] Linux nfqws2 args, nftables/iptables rules, SHA-256 map & guard script safety passed");
+    clearLinuxDetectionCache();
+    if (process.platform !== "linux") {
+        assert.equal(detectLinuxPolkitAgent(), null);
+    }
+    const tailTmp = path.join(os.tmpdir(), `wd-tail-test-${process.pid}.log`);
+    try {
+        fs.writeFileSync(tailTmp, "A".repeat(100_000) + "TAIL_MARKER_END", "utf8");
+        const tail = readLogTail(tailTmp, 64);
+        assert.equal(tail.length, 64);
+        assert.equal(tail.endsWith("TAIL_MARKER_END"), true);
+        assert.equal(readLogTail(tailTmp + ".missing"), "");
+    } finally {
+        try { fs.unlinkSync(tailTmp); } catch {}
+    }
+    console.log("[PASS] Linux nfqws2 args, nftables/iptables rules, SHA-256 map, tail reader & guard script safety passed");
 
     // 5. Desktop App HTTP server + API endpoints
     const app = await startAppServer({ noUi: true });
@@ -267,7 +291,18 @@ async function runTests() {
         assert.equal(stateRes.status, 200);
         const stateJson = await stateRes.json();
         assert.ok(typeof stateJson.version === "string" && /^\d+\.\d+\.\d+/.test(stateJson.version), "API state must expose semver version");
+        assert.equal(typeof stateJson.platform, "string");
+        assert.ok(stateJson.engineName === "nfqws2" || stateJson.engineName === "winws2");
         assert.ok(Array.isArray(stateJson.strategies) && stateJson.strategies.length >= 3);
+
+        const diagRes = await fetch(`${app.appUrl}/api/diagnostics`);
+        assert.equal(diagRes.status, 200);
+        const diagJson = await diagRes.json();
+        assert.equal(diagJson.app, "Would Discord");
+        assert.equal(diagJson.version, stateJson.version);
+        assert.equal(diagJson.engine, stateJson.engineName);
+        assert.equal("token" in diagJson, false);
+        assert.equal("ghToken" in diagJson, false);
 
         const probeRes = await fetch(`${app.appUrl}/api/probe`, { method: "POST" });
         assert.equal(probeRes.status, 200);

@@ -123,9 +123,19 @@ export function saveUserSettings(patch) {
     return merged;
 }
 
+function isExecutableFile(filePath) {
+    try {
+        if (!fs.statSync(filePath).isFile()) return false;
+        fs.accessSync(filePath, fs.constants.X_OK);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 function findFlatpakBinary(pathDirs) {
     for (const candidate of ["/usr/bin/flatpak", ...pathDirs.map((d) => path.join(d, "flatpak"))]) {
-        if (fs.existsSync(candidate)) return candidate;
+        if (isExecutableFile(candidate)) return candidate;
     }
     return null;
 }
@@ -143,19 +153,19 @@ function findLinuxDiscordInstall(preferredChannel = "auto") {
     const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
     for (const def of filtered) {
         for (const p of def.dirs) {
-            if (fs.existsSync(p)) {
+            if (isExecutableFile(p)) {
                 return { channel: def.channel, exePath: p, baseDir: path.dirname(p), appDir: "linux" };
             }
         }
         for (const dir of pathDirs) {
             for (const binName of def.bins) {
                 const candidate = path.join(dir, binName);
-                if (fs.existsSync(candidate)) {
+                if (isExecutableFile(candidate)) {
                     return { channel: def.channel, exePath: candidate, baseDir: dir, appDir: "system" };
                 }
             }
         }
-        if (def.channel === "Discord" && fs.existsSync("/snap/bin/discord")) {
+        if (def.channel === "Discord" && isExecutableFile("/snap/bin/discord")) {
             return { channel: "Discord", exePath: "/snap/bin/discord", baseDir: "/snap/bin", appDir: "snap" };
         }
         const flatpakBin = findFlatpakBinary(pathDirs);
@@ -211,12 +221,21 @@ export function findDiscordInstall(preferredChannel = "auto") {
     return null;
 }
 
+function isNonEmptyFile(filePath) {
+    try {
+        const st = fs.statSync(filePath);
+        return st.isFile() && st.size > 0;
+    } catch {
+        return false;
+    }
+}
+
 export function findZapretBinDir() {
     const coreFiles = process.platform === "linux" ? ["nfqws2"] : ZAPRET_CORE_FILES;
     const requiredBin = [...coreFiles, ...ZAPRET_FAKE_FILES];
     for (const dir of [LOCAL_BIN_DIR, MANAGED_BIN_DIR]) {
-        const binOk = requiredBin.every((name) => fs.existsSync(path.join(dir, name)));
-        const luaOk = ZAPRET_LUA_FILES.every((name) => fs.existsSync(path.join(dir, "lua", name)));
+        const binOk = requiredBin.every((name) => isNonEmptyFile(path.join(dir, name)));
+        const luaOk = ZAPRET_LUA_FILES.every((name) => isNonEmptyFile(path.join(dir, "lua", name)));
         if (binOk && luaOk) {
             if (process.platform === "linux") {
                 const nfqPath = path.join(dir, "nfqws2");
@@ -348,7 +367,7 @@ async function runWithConcurrency(items, limit, worker) {
     await Promise.all(runners);
 }
 
-function extractTarEntryBuffer(tarballPath, entryPath, maxBytes = 10 * 1024 * 1024) {
+function extractTarEntryBuffer(tarballPath, entryPath, maxBytes = 10 * 1024 * 1024, timeoutMs = 30_000) {
     return new Promise((resolve, reject) => {
         const proc = spawn("tar", ["-xzf", path.basename(tarballPath), "-O", entryPath], {
             cwd: path.dirname(tarballPath),
@@ -359,9 +378,13 @@ function extractTarEntryBuffer(tarballPath, entryPath, maxBytes = 10 * 1024 * 10
         let total = 0;
         let stderr = "";
         let settled = false;
+        const timer = setTimeout(() => {
+            fail(new Error(`tar timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
         const fail = (err) => {
             if (settled) return;
             settled = true;
+            clearTimeout(timer);
             try { proc.kill(); } catch {}
             reject(err);
         };
@@ -380,6 +403,7 @@ function extractTarEntryBuffer(tarballPath, entryPath, maxBytes = 10 * 1024 * 10
         proc.once("exit", (code) => {
             if (settled) return;
             settled = true;
+            clearTimeout(timer);
             if (code === 0) resolve(Buffer.concat(chunks, total));
             else reject(new Error(stderr.trim() || `tar завершился с кодом ${code}`));
         });
@@ -433,32 +457,37 @@ async function ensureLinuxNfqwsInstalled(onLog) {
     const entryPath = `zapret2-${ZAPRET2_VERSION}/binaries/${archInfo.dir}/nfqws2`;
     const nfqDest = path.join(MANAGED_BIN_DIR, "nfqws2");
     const nfqTmp = `${nfqDest}.part`;
+    const needCore = !isNonEmptyFile(nfqDest) ||
+        !isNonEmptyFile(path.join(MANAGED_BIN_DIR, "lua", "zapret-lib.lua")) ||
+        !isNonEmptyFile(path.join(MANAGED_BIN_DIR, "lua", "zapret-antidpi.lua"));
 
-    try {
-        await downloadFile(ZAPRET2_TARBALL_URL, tarballPath, onLog, 60_000, 40 * 1024 * 1024);
-        onLog?.("Извлечение и проверка SHA-256 бинарника nfqws2...");
-        const nfqBuf = await extractTarEntryBuffer(tarballPath, entryPath);
-        const actualSha = crypto.createHash("sha256").update(nfqBuf).digest("hex");
-        if (actualSha !== archInfo.sha256) {
-            throw new Error(`Не совпала SHA-256 контрольная сумма nfqws2 (ожидалась ${archInfo.sha256.slice(0, 12)}…, получена ${actualSha.slice(0, 12)}…)`);
-        }
-        fs.writeFileSync(nfqTmp, nfqBuf, { mode: 0o755 });
-        fs.renameSync(nfqTmp, nfqDest);
-        fs.chmodSync(nfqDest, 0o755);
+    if (needCore) {
+        try {
+            await downloadFile(ZAPRET2_TARBALL_URL, tarballPath, onLog, 60_000, 40 * 1024 * 1024);
+            onLog?.("Извлечение и проверка SHA-256 бинарника nfqws2...");
+            const nfqBuf = await extractTarEntryBuffer(tarballPath, entryPath);
+            const actualSha = crypto.createHash("sha256").update(nfqBuf).digest("hex");
+            if (actualSha !== archInfo.sha256) {
+                throw new Error(`Не совпала SHA-256 контрольная сумма nfqws2 (ожидалась ${archInfo.sha256.slice(0, 12)}…, получена ${actualSha.slice(0, 12)}…)`);
+            }
+            fs.writeFileSync(nfqTmp, nfqBuf, { mode: 0o755 });
+            fs.renameSync(nfqTmp, nfqDest);
+            fs.chmodSync(nfqDest, 0o755);
 
-        // Extract core Lua libraries straight from the verified zapret2 tarball
-        for (const luaName of ["zapret-lib.lua", "zapret-antidpi.lua"]) {
-            const luaEntry = `zapret2-${ZAPRET2_VERSION}/lua/${luaName}`;
-            const luaBuf = await extractTarEntryBuffer(tarballPath, luaEntry, 2 * 1024 * 1024);
-            fs.writeFileSync(path.join(MANAGED_BIN_DIR, "lua", luaName), luaBuf, { mode: 0o644 });
+            // Extract core Lua libraries straight from the verified zapret2 tarball
+            for (const luaName of ["zapret-lib.lua", "zapret-antidpi.lua"]) {
+                const luaEntry = `zapret2-${ZAPRET2_VERSION}/lua/${luaName}`;
+                const luaBuf = await extractTarEntryBuffer(tarballPath, luaEntry, 2 * 1024 * 1024);
+                fs.writeFileSync(path.join(MANAGED_BIN_DIR, "lua", luaName), luaBuf, { mode: 0o644 });
+            }
+        } finally {
+            try { if (fs.existsSync(tarballPath)) fs.unlinkSync(tarballPath); } catch {}
+            try { if (fs.existsSync(nfqTmp)) fs.unlinkSync(nfqTmp); } catch {}
         }
-    } finally {
-        try { if (fs.existsSync(tarballPath)) fs.unlinkSync(tarballPath); } catch {}
-        try { if (fs.existsSync(nfqTmp)) fs.unlinkSync(nfqTmp); } catch {}
     }
 
     onLog?.("Скачивание blobs.lua и шаблонов пакетов...");
-    const downloads = [
+    const allAssets = [
         ...ZAPRET_FAKE_FILES.map((name) => ({
             url: `${FLOWSEAL_RAW_BASE}/bin/${name}`,
             dest: path.join(MANAGED_BIN_DIR, name)
@@ -468,7 +497,10 @@ async function ensureLinuxNfqwsInstalled(onLog) {
             dest: path.join(MANAGED_BIN_DIR, "lua", "blobs.lua")
         }
     ];
-    await runWithConcurrency(downloads, 6, (item) => downloadFile(item.url, item.dest, onLog, 15_000));
+    const downloads = allAssets.filter((item) => !isNonEmptyFile(item.dest));
+    if (downloads.length > 0) {
+        await runWithConcurrency(downloads, 6, (item) => downloadFile(item.url, item.dest, onLog, 15_000));
+    }
 
     const verified = findZapretBinDir();
     if (!verified) {
@@ -598,6 +630,33 @@ export async function downloadAndInstallDiscord(onLog) {
 /**
  * Creates a clean Desktop shortcut ("Would Discord.lnk" on Windows or .desktop on Linux).
  */
+function resolveLinuxDesktopDir() {
+    try {
+        const userDirs = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "user-dirs.dirs");
+        if (fs.existsSync(userDirs)) {
+            const txt = fs.readFileSync(userDirs, "utf8");
+            const m = txt.match(/^XDG_DESKTOP_DIR="([^"]+)"/m);
+            if (m && m[1]) {
+                const resolved = m[1].replace(/^\$HOME(?=\/|$)/, os.homedir());
+                if (fs.existsSync(resolved)) return resolved;
+            }
+        }
+    } catch {
+        // fallback below
+    }
+    const fallback = path.join(os.homedir(), "Desktop");
+    return fs.existsSync(fallback) ? fallback : null;
+}
+
+function escapeDesktopExecArg(arg) {
+    return String(arg)
+        .replace(/%/g, "%%")
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\$/g, "\\$")
+        .replace(/`/g, "\\`");
+}
+
 export async function createDesktopShortcut() {
     if (process.platform === "linux") {
         const targetSh = path.join(ROOT, "WouldDiscord.sh");
@@ -611,7 +670,7 @@ export async function createDesktopShortcut() {
             "Type=Application",
             "Name=Would Discord",
             "Comment=Запуск Discord без VPN",
-            `Exec="${targetSh.replace(/"/g, '\\"')}"`,
+            `Exec="${escapeDesktopExecArg(targetSh)}"`,
             `Path=${ROOT}`,
             ...(fs.existsSync(iconPath) ? [`Icon=${iconPath}`] : []),
             "Terminal=false",
@@ -622,8 +681,8 @@ export async function createDesktopShortcut() {
         fs.mkdirSync(appsDir, { recursive: true });
         const appFile = path.join(appsDir, "would-discord.desktop");
         fs.writeFileSync(appFile, desktopEntry, { encoding: "utf8", mode: 0o755 });
-        const desktopDir = path.join(os.homedir(), "Desktop");
-        if (fs.existsSync(desktopDir)) {
+        const desktopDir = resolveLinuxDesktopDir();
+        if (desktopDir) {
             const deskFile = path.join(desktopDir, "Would Discord.desktop");
             fs.writeFileSync(deskFile, desktopEntry, { encoding: "utf8", mode: 0o755 });
             return deskFile;

@@ -352,6 +352,8 @@ cleanup() {
             i=$((i + 1))
         done
         kill -9 "$NFQ_PID" 2>/dev/null || true
+        wait "$NFQ_PID" 2>/dev/null || true
+        NFQ_PID=""
     fi
     if [ "$FW_MODE" = "nft" ]; then
         nft delete table inet "$NFT_TABLE" 2>/dev/null || true
@@ -362,13 +364,35 @@ cleanup() {
     if [ -n "$WORK" ] && [ -d "$WORK" ]; then
         rm -rf "$WORK" 2>/dev/null || true
     fi
-    if [ -n "$GUARD_PID_FILE" ]; then
-        rm -f "$GUARD_PID_FILE" 2>/dev/null || true
+    if [ -n "$GUARD_PID_FILE" ] && [ -f "$GUARD_PID_FILE" ]; then
+        CUR_PID="$(cat "$GUARD_PID_FILE" 2>/dev/null || true)"
+        if [ "$CUR_PID" = "$$" ]; then
+            rm -f "$GUARD_PID_FILE" 2>/dev/null || true
+        fi
     fi
 }
 
 trap '' HUP
 trap cleanup EXIT INT TERM
+
+# Gracefully terminate any previous guard instance and wait for its cleanup
+# so it cannot delete our freshly installed nftables/iptables rules later.
+if [ -n "$GUARD_PID_FILE" ] && [ -f "$GUARD_PID_FILE" ]; then
+    OLD_GUARD_PID="$(cat "$GUARD_PID_FILE" 2>/dev/null || true)"
+    case "$OLD_GUARD_PID" in
+        ''|*[!0-9]*) OLD_GUARD_PID="" ;;
+    esac
+    if [ -n "$OLD_GUARD_PID" ] && [ "$OLD_GUARD_PID" != "$$" ] && kill -0 "$OLD_GUARD_PID" 2>/dev/null; then
+        if [ -r "/proc/$OLD_GUARD_PID/cmdline" ] && tr '\\0' ' ' < "/proc/$OLD_GUARD_PID/cmdline" 2>/dev/null | grep -q 'nfqws-guard\\.sh'; then
+            kill -TERM "$OLD_GUARD_PID" 2>/dev/null || true
+            j=0
+            while [ "$j" -lt 25 ] && kill -0 "$OLD_GUARD_PID" 2>/dev/null; do
+                sleep 0.15 2>/dev/null || sleep 1
+                j=$((j + 1))
+            done
+        fi
+    fi
+fi
 
 if [ -n "$GUARD_PID_FILE" ]; then
     printf '%s\\n' "$$" > "$GUARD_PID_FILE" 2>/dev/null || true
@@ -392,33 +416,50 @@ if command -v modprobe >/dev/null 2>&1; then
     modprobe xt_NFQUEUE 2>/dev/null || true
 fi
 
-# Stage into root-owned ASCII runtime directory (prevents TOCTOU & non-ASCII path issues).
-# Must be 0755/0644 (still root-owned, non-writable by users) because nfqws2 drops
-# privileges to UID=2147483647 after opening NFQUEUE and re-reads hostlist/assets.
-BASE_RUN="/run"
-[ -d "$BASE_RUN" ] && [ -w "$BASE_RUN" ] || BASE_RUN="/tmp"
-WORK="$(mktemp -d "$BASE_RUN/woulddiscord.XXXXXX")" || {
-    write_dead "GUARD_ERR:mktemp failed"
-    exit 1
-}
-chmod 0755 "$WORK"
-
 if [ ! -f "$SRC_BIN_DIR/nfqws2" ]; then
     write_dead "GUARD_ERR:nfqws2 binary missing"
     exit 1
 fi
-cp -f "$SRC_BIN_DIR/nfqws2" "$WORK/nfqws2" || { write_dead "GUARD_ERR:copy nfqws2 failed"; exit 1; }
-chmod 0755 "$WORK/nfqws2"
+
+# Stage into root-owned ASCII runtime directory (prevents TOCTOU & non-ASCII path issues).
+# Pick the first writable dir that is NOT mounted noexec (/run, /tmp, /var/tmp).
+# Must be 0755/0644 (still root-owned, non-writable by users) because nfqws2 drops
+# privileges to UID=2147483647 after opening NFQUEUE and re-reads hostlist/assets.
+WORK=""
+for BASE_RUN in /run /tmp /var/tmp; do
+    if [ -d "$BASE_RUN" ] && [ -w "$BASE_RUN" ]; then
+        CAND_WORK="$(mktemp -d "$BASE_RUN/woulddiscord.XXXXXX" 2>/dev/null || true)"
+        if [ -n "$CAND_WORK" ]; then
+            chmod 0755 "$CAND_WORK"
+            if cp -f "$SRC_BIN_DIR/nfqws2" "$CAND_WORK/nfqws2" 2>/dev/null; then
+                chmod 0755 "$CAND_WORK/nfqws2"
+                if "$CAND_WORK/nfqws2" --version >/dev/null 2>&1; then
+                    WORK="$CAND_WORK"
+                    break
+                fi
+            fi
+            rm -rf "$CAND_WORK" 2>/dev/null || true
+        fi
+    fi
+done
+
+if [ -z "$WORK" ]; then
+    write_dead "GUARD_ERR:no executable staging dir (/run, /tmp, /var/tmp)"
+    exit 1
+fi
+
 cp -f "$SRC_BIN_DIR"/*.bin "$WORK/" 2>/dev/null || true
 chmod 0644 "$WORK"/*.bin 2>/dev/null || true
 mkdir -p "$WORK/lua"
 chmod 0755 "$WORK/lua"
 cp -f "$SRC_BIN_DIR/lua/"*.lua "$WORK/lua/" || { write_dead "GUARD_ERR:copy lua failed"; exit 1; }
 chmod 0644 "$WORK/lua/"*.lua 2>/dev/null || true
-if [ -f "$DOMAINS_SRC" ]; then
-    cp -f "$DOMAINS_SRC" "$WORK/discord-domains.txt" || { write_dead "GUARD_ERR:copy domains failed"; exit 1; }
-    chmod 0644 "$WORK/discord-domains.txt"
+if [ ! -f "$DOMAINS_SRC" ]; then
+    write_dead "GUARD_ERR:discord-domains.txt missing"
+    exit 1
 fi
+cp -f "$DOMAINS_SRC" "$WORK/discord-domains.txt" || { write_dead "GUARD_ERR:copy domains failed"; exit 1; }
+chmod 0644 "$WORK/discord-domains.txt"
 
 # Apply nftables (preferred) or fall back to iptables/ip6tables
 if command -v nft >/dev/null 2>&1; then
@@ -489,19 +530,98 @@ function commandExists(cmd) {
     });
 }
 
-export async function detectLinuxFirewallBackend() {
+let cachedFwBackend = undefined;
+let cachedElevator = undefined;
+
+export function clearLinuxDetectionCache() {
+    cachedFwBackend = undefined;
+    cachedElevator = undefined;
+}
+
+export async function detectLinuxFirewallBackend(options = {}) {
     if (process.platform !== "linux") return null;
-    if (await commandExists("nft")) return "nftables";
-    if (await commandExists("iptables")) return "iptables";
+    if (!options.forceRefresh && cachedFwBackend !== undefined) return cachedFwBackend;
+    let detected = null;
+    if (await commandExists("nft")) detected = "nftables";
+    else if (await commandExists("iptables")) detected = "iptables";
+    cachedFwBackend = detected;
+    return detected;
+}
+
+export async function detectLinuxElevator(options = {}) {
+    if (process.platform !== "linux") return null;
+    if (!options.forceRefresh && cachedElevator !== undefined) return cachedElevator;
+    let detected = null;
+    if (typeof process.getuid === "function" && process.getuid() === 0) detected = "root";
+    else if (await commandExists("pkexec")) detected = "pkexec";
+    else if (await commandExists("sudo")) detected = "sudo";
+    cachedElevator = detected;
+    return detected;
+}
+
+/**
+ * Detects a running polkit authentication agent via /proc/<pid>/comm (zero subprocesses).
+ * Note: desktop shells like GNOME Shell / KDE Plasma may integrate their own agent.
+ */
+export function detectLinuxPolkitAgent() {
+    if (process.platform !== "linux") return null;
+    const polkitRe = /polkit|lxqt-policykit|hyprpolkit/i;
+    try {
+        for (const entry of fs.readdirSync("/proc")) {
+            if (!/^\d+$/.test(entry)) continue;
+            try {
+                const comm = fs.readFileSync(`/proc/${entry}/comm`, "utf8").trim();
+                if (polkitRe.test(comm)) return comm;
+            } catch {
+                // process exited or unreadable
+            }
+        }
+    } catch {
+        // /proc unavailable
+    }
     return null;
 }
 
-export async function detectLinuxElevator() {
+/**
+ * Collects a redacted, fast Linux environment snapshot for UI/CLI diagnostics.
+ */
+export async function getLinuxDiagnostics() {
     if (process.platform !== "linux") return null;
-    if (typeof process.getuid === "function" && process.getuid() === 0) return "root";
-    if (await commandExists("pkexec")) return "pkexec";
-    if (await commandExists("sudo")) return "sudo";
-    return null;
+    const [firewall, elevator, nfqwsAlive] = await Promise.all([
+        detectLinuxFirewallBackend(),
+        detectLinuxElevator(),
+        isNfqwsAlive()
+    ]);
+    const archInfo = getLinuxNfqwsArch(process.arch);
+    let distro = "Linux";
+    try {
+        const osRelease = fs.readFileSync("/etc/os-release", "utf8");
+        const m = osRelease.match(/^PRETTY_NAME="?([^"\r\n]+)"?/m);
+        if (m && m[1]) distro = m[1].slice(0, 80);
+    } catch {
+        // ignore missing os-release
+    }
+    const desktop = String(process.env.XDG_CURRENT_DESKTOP || "").slice(0, 64) || null;
+    const sessionType = String(process.env.XDG_SESSION_TYPE || "").slice(0, 32) || null;
+    const polkitAgent = detectLinuxPolkitAgent();
+    const isTilingWithoutAgent = Boolean(
+        !polkitAgent &&
+        desktop &&
+        /hyprland|sway|i3|bspwm|awesome|river|niri|dwm/i.test(desktop)
+    );
+    return {
+        distro,
+        arch: process.arch,
+        nfqwsArch: archInfo?.dir || null,
+        sessionType,
+        desktop,
+        firewall,
+        elevator,
+        polkitAgent,
+        polkitWarning: isTilingWithoutAgent,
+        nfqwsAlive,
+        isAppImage: Boolean(process.env.APPIMAGE)
+    };
 }
 
 function isProcessCommAliveViaProc(targetName) {
@@ -530,17 +650,37 @@ export function isNfqwsAlive() {
     });
 }
 
+const MAX_LOG_TAIL_BYTES = 16 * 1024;
+
+/**
+ * Reads at most the trailing maxBytes of a log file without loading the entire file into RAM.
+ */
+export function readLogTail(filePath, maxBytes = MAX_LOG_TAIL_BYTES) {
+    let fd;
+    try {
+        if (!fs.existsSync(filePath)) return "";
+        const st = fs.statSync(filePath);
+        if (!st.isFile() || st.size === 0) return "";
+        const readLen = Math.min(st.size, Math.max(1, maxBytes));
+        const startPos = Math.max(0, st.size - readLen);
+        fd = fs.openSync(filePath, "r");
+        const buf = Buffer.alloc(readLen);
+        const bytesRead = fs.readSync(fd, buf, 0, readLen, startPos);
+        return buf.subarray(0, bytesRead).toString("utf8").trim();
+    } catch {
+        return "";
+    } finally {
+        if (fd !== undefined) {
+            try { fs.closeSync(fd); } catch {}
+        }
+    }
+}
+
 function readLogs(errLog, outLog) {
     const parts = [];
     for (const file of [errLog, outLog]) {
-        try {
-            if (fs.existsSync(file)) {
-                const txt = fs.readFileSync(file, "utf8").trim();
-                if (txt) parts.push(txt);
-            }
-        } catch {
-            // ignore
-        }
+        const txt = readLogTail(file);
+        if (txt) parts.push(txt);
     }
     return parts.join(" | ");
 }
@@ -612,11 +752,11 @@ export async function startLinuxNfqwsWatcher({
     });
     fs.writeFileSync(guardPath, script, { encoding: "utf8", mode: 0o700 });
 
-    const elevator = await detectLinuxElevator();
+    const elevator = await detectLinuxElevator({ forceRefresh: true });
     if (!elevator) {
         throw new Error("Не найден pkexec или sudo для настройки nftables/iptables");
     }
-    const fwBackend = await detectLinuxFirewallBackend();
+    const fwBackend = await detectLinuxFirewallBackend({ forceRefresh: true });
     if (!fwBackend) {
         throw new Error("Не найден nft (nftables) или iptables — установи пакет nftables");
     }
@@ -630,40 +770,45 @@ export async function startLinuxNfqwsWatcher({
             ? { cmd: "pkexec", args: ["/bin/sh", "-c", detachCmd] }
             : { cmd: "sudo", args: ["-n", "/bin/sh", "-c", detachCmd] };
 
-    await new Promise((resolve, reject) => {
-        let settled = false;
-        const done = (fn, val) => {
-            if (settled) return;
-            settled = true;
-            fn(val);
-        };
-        const proc = spawn(launchCmd.cmd, launchCmd.args, {
-            stdio: ["ignore", "pipe", "pipe"],
-            env: getCleanLinuxEnv()
+    try {
+        await new Promise((resolve, reject) => {
+            let settled = false;
+            const done = (fn, val) => {
+                if (settled) return;
+                settled = true;
+                fn(val);
+            };
+            const proc = spawn(launchCmd.cmd, launchCmd.args, {
+                stdio: ["ignore", "pipe", "pipe"],
+                env: getCleanLinuxEnv()
+            });
+            let stderr = "";
+            proc.stderr.on("data", (d) => (stderr += d.toString()));
+            proc.once("error", (err) => done(reject, err));
+            proc.once("exit", (code) => {
+                if (code === 0) done(resolve);
+                else {
+                    const rawErr = stderr.trim();
+                    const hint = elevator === "pkexec"
+                        ? (code === 126
+                            ? "Запрос прав pkexec отменён пользователем"
+                            : "Не удалось получить права через pkexec — проверь, что запущен polkit-агент (на Hyprland/Sway/i3: polkit-gnome / polkit-kde-agent / lxpolkit)")
+                        : elevator === "sudo"
+                            ? "Требуется pkexec или passwordless sudo для запуска nfqws2"
+                            : `Код завершения: ${code}`;
+                    done(reject, new Error(rawErr ? `${rawErr} (${hint})` : hint));
+                }
+            });
         });
-        let stderr = "";
-        proc.stderr.on("data", (d) => (stderr += d.toString()));
-        proc.once("error", (err) => done(reject, err));
-        proc.once("exit", (code) => {
-            if (code === 0) done(resolve);
-            else {
-                const rawErr = stderr.trim();
-                const hint = elevator === "pkexec"
-                    ? (code === 126
-                        ? "Запрос прав pkexec отменён пользователем"
-                        : "Не удалось получить права через pkexec — проверь, что запущен polkit-агент (на Hyprland/Sway/i3: polkit-gnome / polkit-kde-agent / lxpolkit)")
-                    : elevator === "sudo"
-                        ? "Требуется pkexec или passwordless sudo для запуска nfqws2"
-                        : `Код завершения: ${code}`;
-                done(reject, new Error(rawErr ? `${rawErr} (${hint})` : hint));
-            }
-        });
-    });
 
-    const alive = await waitForNfqwsAlive(8000, deadFile, errLog, outLog);
-    if (!alive) {
-        const logs = readLogs(errLog, outLog);
-        throw new Error(`nfqws2 не запустился${logs ? ": " + logs : " (проверь права pkexec/nftables и модуль ядра nfnetlink_queue)"}`);
+        const alive = await waitForNfqwsAlive(8000, deadFile, errLog, outLog);
+        if (!alive) {
+            const logs = readLogs(errLog, outLog);
+            throw new Error(`nfqws2 не запустился${logs ? ": " + logs : " (проверь права pkexec/nftables и модуль ядра nfnetlink_queue)"}`);
+        }
+    } catch (err) {
+        try { if (fs.existsSync(runFile)) fs.unlinkSync(runFile); } catch {}
+        throw err;
     }
 
     return {

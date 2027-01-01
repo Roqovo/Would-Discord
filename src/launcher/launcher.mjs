@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isNfqwsAlive, startLinuxNfqwsWatcher } from "../network/linux-nfqws.mjs";
+import { getCleanLinuxEnv, isNfqwsAlive, startLinuxNfqwsWatcher } from "../network/linux-nfqws.mjs";
 import { probeDiscordConnectivity } from "../network/prober.mjs";
 import { startTlsSplitProxy } from "../network/tls-split-proxy.mjs";
 import { getZapretStrategy, ZAPRET_STRATEGIES } from "../network/zapret-strategies.mjs";
@@ -347,10 +347,11 @@ export async function startDiscordSession(options = {}) {
             killer.on("error", resolve);
         });
     } else if (process.platform === "linux") {
+        const cleanEnv = getCleanLinuxEnv();
         await new Promise((resolve) => {
             const killer = discord.flatpakId
-                ? spawn(discord.exePath, ["kill", discord.flatpakId], { stdio: "ignore" })
-                : spawn("pkill", ["-x", discord.channel], { stdio: "ignore" });
+                ? spawn(discord.exePath, ["kill", discord.flatpakId], { stdio: "ignore", env: cleanEnv })
+                : spawn("pkill", ["-x", discord.channel], { stdio: "ignore", env: cleanEnv });
             killer.on("exit", resolve);
             killer.on("error", resolve);
         });
@@ -358,7 +359,8 @@ export async function startDiscordSession(options = {}) {
     const spawnArgs = [...(Array.isArray(discord.launchPrefix) ? discord.launchPrefix : []), ...extraDiscordArgs];
     const discordProc = spawn(discord.exePath, spawnArgs, {
         stdio: "ignore",
-        detached: false
+        detached: false,
+        env: process.platform === "linux" ? getCleanLinuxEnv() : process.env
     });
 
     const cleanup = async () => {

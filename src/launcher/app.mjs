@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getLinuxDiagnostics } from "../network/linux-nfqws.mjs";
 import { ZAPRET_STRATEGIES } from "../network/zapret-strategies.mjs";
 import {
     createDesktopShortcut,
@@ -258,8 +259,13 @@ export async function startAppServer(options = {}) {
         try {
             if (req.method === "GET" && url.pathname === "/api/state") {
                 const settings = loadUserSettings();
+                const linuxDiag = process.platform === "linux" ? await getLinuxDiagnostics() : null;
                 sendJson(res, 200, {
                     version: APP_VERSION,
+                    platform: process.platform,
+                    engineName: process.platform === "linux" ? "nfqws2" : "winws2",
+                    engineLabel: process.platform === "linux" ? "nfqws2 + nftables/iptables" : "Flowseal winws2",
+                    linuxDiag,
                     settings,
                     discord: findDiscordInstall(settings.discordChannel),
                     zapretReady: Boolean(findZapretBinDir()),
@@ -268,6 +274,37 @@ export async function startAppServer(options = {}) {
                     running: Boolean(activeSession),
                     runningMode: activeSession?.mode || null
                 });
+                return;
+            }
+
+            if (req.method === "GET" && url.pathname === "/api/diagnostics") {
+                const settings = loadUserSettings();
+                const linuxDiag = process.platform === "linux" ? await getLinuxDiagnostics() : null;
+                const discord = findDiscordInstall(settings.discordChannel);
+                const mods = listInstalledPluginsAndThemes();
+                const report = {
+                    app: "Would Discord",
+                    version: APP_VERSION,
+                    platform: process.platform,
+                    arch: process.arch,
+                    node: process.version,
+                    engine: process.platform === "linux" ? "nfqws2" : "winws2",
+                    mode: settings.mode,
+                    strategy: settings.zapretStrategy,
+                    dohProvider: settings.dohProvider,
+                    tlsSplitMode: settings.tlsSplitMode || "sni_record",
+                    zapretReady: Boolean(findZapretBinDir()),
+                    discordFound: Boolean(discord),
+                    discordChannel: discord?.channel || null,
+                    discordInstallType: discord?.appDir || null,
+                    pluginsCount: mods.plugins.length,
+                    themesCount: mods.themes.length,
+                    running: Boolean(activeSession),
+                    runningMode: activeSession?.mode || null,
+                    ...(linuxDiag ? { linux: linuxDiag } : {}),
+                    generatedAt: new Date().toISOString()
+                };
+                sendJson(res, 200, report);
                 return;
             }
 
@@ -399,9 +436,16 @@ export async function startAppServer(options = {}) {
     if (!options.noUi) {
         const appBrowser = process.platform === "linux" ? findLinuxAppBrowser() : findEdgePath();
         if (appBrowser) {
-            uiProc = spawn(appBrowser, [`--app=${appUrl}`, "--window-size=900,720"], { stdio: "ignore" });
+            const launchedAt = Date.now();
+            const browserArgs = [`--app=${appUrl}`, "--window-size=900,720"];
+            uiProc = spawn(appBrowser, browserArgs, { stdio: "ignore" });
             uiProc.once("error", (err) => broadcastLog(`Не удалось открыть окно браузера: ${err.message}`));
             uiProc.once("exit", async () => {
+                // If an existing browser instance absorbed the --app URL, it exits immediately;
+                // keep the local UI server alive instead of causing ERR_CONNECTION_REFUSED.
+                if (Date.now() - launchedAt < 1500) {
+                    return;
+                }
                 uiOpen = false;
                 // Keep bypass alive while Discord is running; exit cleanly once Discord closes
                 if (!activeSession) {
