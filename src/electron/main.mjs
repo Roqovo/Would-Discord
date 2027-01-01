@@ -616,9 +616,11 @@ function readRecoveryAppearance(settings) {
                 if (typeof parsed.theme === "string" && ALLOWED_RECOVERY_THEMES.has(parsed.theme)) {
                     uiTheme = parsed.theme;
                 }
-                const br = Number(parsed.borderRadius);
-                if (Number.isFinite(br)) {
-                    borderRadius = Math.min(24, Math.max(0, Math.round(br)));
+                if (parsed.borderRadius !== null && parsed.borderRadius !== undefined && parsed.borderRadius !== "") {
+                    const br = Number(parsed.borderRadius);
+                    if (Number.isFinite(br)) {
+                        borderRadius = Math.min(24, Math.max(0, Math.round(br)));
+                    }
                 }
             }
         }
