@@ -1,5 +1,8 @@
 package xyz.would.discord
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
@@ -57,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -330,7 +334,62 @@ private fun ColorSwatchesRow(
 @Composable
 private fun ThemesAndIconsSection(state: WouldSettingsState, appActivity: AppActivity?) {
     val ctx = LocalContext.current
+    var showImportDialog by remember { mutableStateOf(false) }
+    var importText by remember { mutableStateOf("") }
+    val visual = state.visual
+
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        ExpressiveCard(
+            title = "Пресеты в 1 клик (Theme Bundles)",
+            subtitle = "Разом применяют тему, акцент, скругление и плотность",
+        ) {
+            WouldThemeBundle.entries.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    pair.forEach { bundle ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = WouldColors.SurfaceContainerHigh,
+                            border = BorderStroke(1.dp, Color(bundle.accentColor).copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    WouldPreferences.applyBundle(appActivity, bundle)
+                                    Toast.makeText(ctx, "Пресет: ${bundle.title}", Toast.LENGTH_SHORT).show()
+                                },
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(bundle.accentColor)),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        bundle.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WouldColors.TextPrimary,
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    bundle.subtitle,
+                                    fontSize = 11.sp,
+                                    color = WouldColors.TextMuted,
+                                )
+                            }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+
         ExpressiveCard(
             title = "Тема оформления",
             subtitle = "Стилизация клиента на Android (работает без Nitro)",
@@ -389,6 +448,128 @@ private fun ThemesAndIconsSection(state: WouldSettingsState, appActivity: AppAct
         }
 
         ExpressiveCard(
+            title = "Визуал и чистота",
+            subtitle = "Скругление, плотность чата и скрытие лишнего шума",
+        ) {
+            Text(
+                "Скругление углов: ${visual.cornerRadiusDp} dp",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = WouldColors.TextPrimary,
+            )
+            Slider(
+                value = visual.cornerRadiusDp.toFloat(),
+                onValueChange = { v ->
+                    WouldPreferences.updateVisual { it.copy(cornerRadiusDp = v.toInt().coerceIn(0, 24)) }
+                },
+                valueRange = 0f..24f,
+                steps = 23,
+            )
+            Text(
+                "Плотность чата",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = WouldColors.TextPrimary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WouldDensity.entries.forEach { d ->
+                    FilterChip(
+                        selected = visual.density == d,
+                        onClick = { WouldPreferences.updateVisual { it.copy(density = d) } },
+                        label = { Text(d.label, fontSize = 12.sp) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            ToggleRow("Скрыть баннеры Nitro / Shop", visual.hideNitroBanners) { checked ->
+                WouldPreferences.updateVisual { it.copy(hideNitroBanners = checked) }
+            }
+            ToggleRow("Скрыть кнопки подарков", visual.hideGiftButtons) { checked ->
+                WouldPreferences.updateVisual { it.copy(hideGiftButtons = checked) }
+            }
+            ToggleRow("Аккуратные скроллбары", visual.sleekScrollbars) { checked ->
+                WouldPreferences.updateVisual { it.copy(sleekScrollbars = checked) }
+            }
+        }
+
+        ExpressiveCard(
+            title = "Экспорт и импорт стиля",
+            subtitle = "Только визуал (строгий whitelist без токенов и сетевых настроек)",
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        val json = WouldPreferences.exportStyleJson()
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("Would Style JSON", json))
+                        Toast.makeText(ctx, "JSON стиля скопирован", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Экспорт", fontSize = 12.sp)
+                }
+                FilledTonalButton(
+                    onClick = {
+                        importText = ""
+                        showImportDialog = true
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Импорт", fontSize = 12.sp)
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    WouldPreferences.resetVisual(appActivity)
+                    Toast.makeText(ctx, "Визуал сброшен (сеть и DoH не тронуты)", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Сбросить визуал (не трогает DoH / прокси)", fontSize = 12.sp)
+            }
+        }
+
+        if (showImportDialog) {
+            AlertDialog(
+                onDismissRequest = { showImportDialog = false },
+                title = { Text("Импорт JSON стиля") },
+                text = {
+                    OutlinedTextField(
+                        value = importText,
+                        onValueChange = { importText = it.take(8192) },
+                        label = { Text("Вставьте JSON стиля") },
+                        minLines = 4,
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val res = WouldPreferences.importStyleJson(appActivity, importText)
+                            val msg = res.getOrElse { "Ошибка импорта: ${it.message}" }
+                            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                            if (res.isSuccess) showImportDialog = false
+                        },
+                    ) {
+                        Text("Применить")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showImportDialog = false }) {
+                        Text("Отмена")
+                    }
+                },
+            )
+        }
+
+        ExpressiveCard(
             title = "Иконка приложения",
             subtitle = "5 вариантов из assets/icons/ (обновится на рабочем столе)",
         ) {
@@ -437,6 +618,29 @@ private fun ThemesAndIconsSection(state: WouldSettingsState, appActivity: AppAct
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            color = WouldColors.TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }
 

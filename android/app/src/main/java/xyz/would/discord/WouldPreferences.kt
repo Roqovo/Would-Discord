@@ -39,8 +39,41 @@ enum class WouldThemePreset(
     AMOLED("amoled", "AMOLED", ModelUserSettings.THEME_MIDNIGHT, 0xFF000000.toInt(), 0xFF0A0A0D.toInt(), 0xFFF23044.toInt()),
     CRIMSON_GOLD("crimson_gold", "Crimson Gold", ModelUserSettings.THEME_DARKER, 0xFFB91326.toInt(), 0xFFFFD54A.toInt(), 0xFFFFD54A.toInt()),
     CYBER_NEON("cyber_neon", "Cyber Neon", ModelUserSettings.THEME_MIDNIGHT, 0xFF19E3FF.toInt(), 0xFFFF3C9E.toInt(), 0xFF19E3FF.toInt()),
+    CATPPUCCIN_MOCHA("catppuccin_mocha", "Catppuccin Mocha", ModelUserSettings.THEME_DARKER, 0xFFCBA6F7.toInt(), 0xFF1E1E2E.toInt(), 0xFFCBA6F7.toInt()),
+    NORD("nord", "Nord", ModelUserSettings.THEME_DARKER, 0xFF88C0D0.toInt(), 0xFF2E3440.toInt(), 0xFF88C0D0.toInt()),
     MINIMAL_LIGHT("minimal_light", "Minimal Light", ModelUserSettings.THEME_LIGHT, 0xFFF23044.toInt(), 0xFFFFB4BC.toInt(), 0xFFD91E36.toInt()),
     DEFAULT("default", "Стандартная Discord", ModelUserSettings.THEME_DARK, 0xFF5865F2.toInt(), 0xFF4752C4.toInt(), 0xFFF23044.toInt()),
+}
+
+enum class WouldDensity(val id: String, val label: String) {
+    COMPACT("compact", "Компактная"),
+    NORMAL("normal", "Обычная"),
+    COZY_PLUS("cozy_plus", "Cozy+"),
+}
+
+data class WouldVisualSettings(
+    val cornerRadiusDp: Int = 16,
+    val density: WouldDensity = WouldDensity.NORMAL,
+    val hideNitroBanners: Boolean = false,
+    val hideGiftButtons: Boolean = false,
+    val sleekScrollbars: Boolean = true,
+)
+
+enum class WouldThemeBundle(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val theme: WouldThemePreset,
+    val accentColor: Int,
+    val cornerRadiusDp: Int,
+    val density: WouldDensity,
+    val hideNitroBanners: Boolean = true,
+    val hideGiftButtons: Boolean = true,
+) {
+    HYPRLAND_NIGHT("hyprland_night", "Hyprland Night", "Catppuccin · 18dp · компакт", WouldThemePreset.CATPPUCCIN_MOCHA, 0xFFCBA6F7.toInt(), 18, WouldDensity.COMPACT),
+    PURE_AMOLED("pure_amoled", "Pure AMOLED", "AMOLED · 12dp · обычная", WouldThemePreset.AMOLED, 0xFFF23044.toInt(), 12, WouldDensity.NORMAL),
+    CYBER_GLASS("cyber_glass", "Cyber Glass", "Cyber Neon · 20dp · Cozy+", WouldThemePreset.CYBER_NEON, 0xFF19E3FF.toInt(), 20, WouldDensity.COZY_PLUS),
+    MINIMAL_WORK("minimal_work", "Minimal Work", "Nord · 8dp · компакт", WouldThemePreset.NORD, 0xFF88C0D0.toInt(), 8, WouldDensity.COMPACT),
 }
 
 enum class WouldIconVariant(
@@ -119,6 +152,7 @@ data class WouldSettingsState(
     val themePreset: WouldThemePreset = WouldThemePreset.WOULD_RED,
     val accentColor: Int = 0xFFF23044.toInt(),
     val iconVariant: WouldIconVariant = WouldIconVariant.WOULD_RED,
+    val visual: WouldVisualSettings = WouldVisualSettings(),
     val profile: WouldProfileStyle = WouldProfileStyle(),
     val badges: List<WouldBadgeDef> = emptyList(),
     val userStyles: Map<String, WouldProfileStyle> = emptyMap(),
@@ -134,8 +168,11 @@ object WouldPreferences {
     private const val KEY_THEME = "theme_preset"
     private const val KEY_ACCENT = "accent_color"
     private const val KEY_ICON = "icon_variant"
+    private const val KEY_VISUAL = "visual_settings_json"
     private const val KEY_PROFILE = "profile_style_json"
     private const val KEY_SCRIPTS = "user_scripts_json"
+    private const val MAX_STYLE_IMPORT_BYTES = 8192
+    private val HEX_COLOR_RE = Regex("^#[0-9A-Fa-f]{6}$")
     private const val META_FILE = "install-meta.json"
     private const val BADGES_CACHE_FILE = "badges-cache.json"
 
@@ -160,6 +197,7 @@ object WouldPreferences {
         val icon = WouldIconVariant.entries.firstOrNull {
             it.id == prefs?.getString(KEY_ICON, WouldIconVariant.WOULD_RED.id)
         } ?: WouldIconVariant.WOULD_RED
+        val visual = decodeVisualSettings(prefs?.getString(KEY_VISUAL, null))
         val profile = decodeProfileStyle(prefs?.getString(KEY_PROFILE, null))
         val scripts = loadScripts(prefs?.getString(KEY_SCRIPTS, null))
 
@@ -167,6 +205,7 @@ object WouldPreferences {
             themePreset = themePreset,
             accentColor = accent,
             iconVariant = icon,
+            visual = visual,
             profile = profile,
             badges = badges,
             userStyles = userStyles,
@@ -196,6 +235,136 @@ object WouldPreferences {
     fun setAccentColor(color: Int) {
         prefs?.edit()?.putInt(KEY_ACCENT, color)?.apply()
         _state.value = _state.value.copy(accentColor = color)
+    }
+
+    fun updateVisual(transform: (WouldVisualSettings) -> WouldVisualSettings) {
+        val raw = transform(_state.value.visual)
+        val clamped = raw.copy(cornerRadiusDp = raw.cornerRadiusDp.coerceIn(0, 24))
+        prefs?.edit()?.putString(KEY_VISUAL, encodeVisualSettings(clamped))?.apply()
+        _state.value = _state.value.copy(visual = clamped)
+    }
+
+    fun applyBundle(activity: AppActivity?, bundle: WouldThemeBundle) {
+        val visual = WouldVisualSettings(
+            cornerRadiusDp = bundle.cornerRadiusDp.coerceIn(0, 24),
+            density = bundle.density,
+            hideNitroBanners = bundle.hideNitroBanners,
+            hideGiftButtons = bundle.hideGiftButtons,
+            sleekScrollbars = true,
+        )
+        prefs?.edit()?.putString(KEY_VISUAL, encodeVisualSettings(visual))?.apply()
+        _state.value = _state.value.copy(visual = visual)
+        applyTheme(activity, bundle.theme, bundle.accentColor)
+    }
+
+    /**
+     * Resets ONLY visual customization (theme, accent, radius, density, hide-noise flags).
+     * Never touches DoH, VPN, proxy, strategies, badges, or scripts.
+     */
+    fun resetVisual(activity: AppActivity?) {
+        val defaults = WouldVisualSettings()
+        prefs?.edit()?.putString(KEY_VISUAL, encodeVisualSettings(defaults))?.apply()
+        _state.value = _state.value.copy(visual = defaults)
+        applyTheme(activity, WouldThemePreset.WOULD_RED, WouldThemePreset.WOULD_RED.accentColor)
+    }
+
+    /**
+     * Exports a strict whitelist of visual-only settings as JSON.
+     * Never includes tokens, cookies, passwords, URLs, scripts, or network settings.
+     */
+    fun exportStyleJson(): String {
+        val s = _state.value
+        val v = s.visual
+        val hex = String.format(Locale.US, "#%06X", s.accentColor and 0x00FFFFFF)
+        return JSONObject().apply {
+            put("schemaVersion", 1)
+            put("themePreset", s.themePreset.id)
+            put("accentColor", hex)
+            put("borderRadius", v.cornerRadiusDp.coerceIn(0, 24))
+            put("messageDensity", v.density.id)
+            put("hideNitroBanners", v.hideNitroBanners)
+            put("hideGiftButtons", v.hideGiftButtons)
+            put("sleekScrollbars", v.sleekScrollbars)
+        }.toString(2)
+    }
+
+    /**
+     * Imports a strictly whitelisted JSON style blob. Unknown keys (including any
+     * network/auth/token fields) are ignored completely.
+     */
+    fun importStyleJson(activity: AppActivity?, rawJson: String): Result<String> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return Result.failure(IllegalArgumentException("Пустой JSON"))
+        if (trimmed.toByteArray(Charsets.UTF_8).size > MAX_STYLE_IMPORT_BYTES) {
+            return Result.failure(IllegalArgumentException("JSON слишком большой (макс. 8 КБ)"))
+        }
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            val cur = _state.value
+            val curV = cur.visual
+
+            val themeId = obj.optString("themePreset", cur.themePreset.id).trim().lowercase(Locale.ROOT)
+            val theme = WouldThemePreset.entries.firstOrNull { it.id == themeId } ?: cur.themePreset
+
+            val accentRaw = obj.optString("accentColor", "").trim()
+            val accent = if (HEX_COLOR_RE.matches(accentRaw)) {
+                Color.parseColor(accentRaw)
+            } else {
+                cur.accentColor
+            }
+
+            val radius = if (obj.has("borderRadius")) {
+                obj.optInt("borderRadius", curV.cornerRadiusDp).coerceIn(0, 24)
+            } else {
+                curV.cornerRadiusDp
+            }
+
+            val densityRaw = obj.optString("messageDensity", obj.optString("compactMode", curV.density.id))
+                .trim()
+                .lowercase(Locale.ROOT)
+            val density = when (densityRaw) {
+                "compact" -> WouldDensity.COMPACT
+                "cozy", "cozy+", "cozy_plus", "spacious" -> WouldDensity.COZY_PLUS
+                "normal" -> WouldDensity.NORMAL
+                else -> curV.density
+            }
+
+            val nextVisual = WouldVisualSettings(
+                cornerRadiusDp = radius,
+                density = density,
+                hideNitroBanners = if (obj.has("hideNitroBanners")) obj.optBoolean("hideNitroBanners", curV.hideNitroBanners) else curV.hideNitroBanners,
+                hideGiftButtons = if (obj.has("hideGiftButtons")) obj.optBoolean("hideGiftButtons", curV.hideGiftButtons) else curV.hideGiftButtons,
+                sleekScrollbars = if (obj.has("sleekScrollbars")) obj.optBoolean("sleekScrollbars", curV.sleekScrollbars) else curV.sleekScrollbars,
+            )
+            prefs?.edit()?.putString(KEY_VISUAL, encodeVisualSettings(nextVisual))?.apply()
+            _state.value = _state.value.copy(visual = nextVisual)
+            applyTheme(activity, theme, accent)
+            "Применён стиль: ${theme.title} · ${radius}dp · ${density.label}"
+        }
+    }
+
+    private fun encodeVisualSettings(v: WouldVisualSettings): String = JSONObject().apply {
+        put("cornerRadiusDp", v.cornerRadiusDp.coerceIn(0, 24))
+        put("density", v.density.id)
+        put("hideNitroBanners", v.hideNitroBanners)
+        put("hideGiftButtons", v.hideGiftButtons)
+        put("sleekScrollbars", v.sleekScrollbars)
+    }.toString()
+
+    private fun decodeVisualSettings(raw: String?): WouldVisualSettings {
+        if (raw.isNullOrBlank()) return WouldVisualSettings()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val densityId = obj.optString("density", WouldDensity.NORMAL.id)
+            val density = WouldDensity.entries.firstOrNull { it.id == densityId } ?: WouldDensity.NORMAL
+            WouldVisualSettings(
+                cornerRadiusDp = obj.optInt("cornerRadiusDp", 16).coerceIn(0, 24),
+                density = density,
+                hideNitroBanners = obj.optBoolean("hideNitroBanners", false),
+                hideGiftButtons = obj.optBoolean("hideGiftButtons", false),
+                sleekScrollbars = obj.optBoolean("sleekScrollbars", true),
+            )
+        }.getOrDefault(WouldVisualSettings())
     }
 
     fun applyTheme(activity: AppActivity?, preset: WouldThemePreset, customAccent: Int = preset.accentColor) {
