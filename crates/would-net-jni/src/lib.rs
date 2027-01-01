@@ -141,3 +141,16 @@ pub extern "system" fn Java_xyz_would_discord_WouldNetRustBridge_nativeGetProxyP
     }
     0
 }
+
+#[no_mangle]
+pub extern "system" fn Java_xyz_would_discord_WouldNetRustBridge_nativeClearDnsCache(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    if let Ok(guard) = proxy_slot().lock() {
+        if let Some(handle) = guard.as_ref() {
+            return handle.clear_dns_cache() as jint;
+        }
+    }
+    0
+}

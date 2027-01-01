@@ -150,6 +150,7 @@ public final class DohResolver {
         cacheEpoch.incrementAndGet();
         cache.clear();
         inFlight.clear();
+        WouldNetRustBridge.INSTANCE.clearDnsCache();
         prefs.edit().clear().apply();
         warmupCoreHosts();
     }

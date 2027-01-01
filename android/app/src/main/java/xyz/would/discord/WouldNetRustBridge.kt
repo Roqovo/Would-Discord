@@ -73,6 +73,11 @@ object WouldNetRustBridge {
         return runCatching { nativeGetProxyPort() }.getOrDefault(0)
     }
 
+    fun clearDnsCache(): Int {
+        if (!ensureLoaded()) return 0
+        return runCatching { nativeClearDnsCache() }.getOrDefault(0)
+    }
+
     @JvmStatic
     private external fun nativeVersion(): String?
 
@@ -93,4 +98,7 @@ object WouldNetRustBridge {
 
     @JvmStatic
     private external fun nativeGetProxyPort(): Int
+
+    @JvmStatic
+    private external fun nativeClearDnsCache(): Int
 }
