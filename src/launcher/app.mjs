@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getLinuxDiagnostics } from "../network/linux-nfqws.mjs";
+import { findRustProxyBinary } from "../network/rust-proxy.mjs";
 import { ZAPRET_STRATEGIES } from "../network/zapret-strategies.mjs";
 import {
     createDesktopShortcut,
@@ -203,7 +204,14 @@ function findLinuxAppBrowser() {
     for (const name of names) {
         for (const dir of pathDirs) {
             const candidate = path.join(dir, name);
-            if (fs.existsSync(candidate)) return candidate;
+            try {
+                if (fs.statSync(candidate).isFile()) {
+                    fs.accessSync(candidate, fs.constants.X_OK);
+                    return candidate;
+                }
+            } catch {
+                // ignore non-executable or inaccessible candidate
+            }
         }
     }
     return null;
@@ -269,10 +277,12 @@ export async function startAppServer(options = {}) {
                     settings,
                     discord: findDiscordInstall(settings.discordChannel),
                     zapretReady: Boolean(findZapretBinDir()),
+                    rustProxyReady: Boolean(findRustProxyBinary()),
                     mods: listInstalledPluginsAndThemes(),
                     strategies: ZAPRET_STRATEGIES.map((s) => ({ id: s.id, name: s.name })),
                     running: Boolean(activeSession),
-                    runningMode: activeSession?.mode || null
+                    runningMode: activeSession?.mode || null,
+                    runningProxyEngine: activeSession?.proxyEngine || null
                 });
                 return;
             }
@@ -289,6 +299,7 @@ export async function startAppServer(options = {}) {
                     arch: process.arch,
                     node: process.version,
                     engine: process.platform === "linux" ? "nfqws2" : "winws2",
+                    rustProxyReady: Boolean(findRustProxyBinary()),
                     mode: settings.mode,
                     strategy: settings.zapretStrategy,
                     dohProvider: settings.dohProvider,
@@ -301,6 +312,7 @@ export async function startAppServer(options = {}) {
                     themesCount: mods.themes.length,
                     running: Boolean(activeSession),
                     runningMode: activeSession?.mode || null,
+                    runningProxyEngine: activeSession?.proxyEngine || null,
                     ...(linuxDiag ? { linux: linuxDiag } : {}),
                     generatedAt: new Date().toISOString()
                 };

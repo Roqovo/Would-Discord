@@ -404,8 +404,16 @@ rm -f "$DEAD_FILE" "$OUT_LOG" "$ERR_LOG" 2>/dev/null || true
 : > "$ERR_LOG" 2>/dev/null || true
 chmod 0644 "$OUT_LOG" "$ERR_LOG" 2>/dev/null || true
 
-# Stop any stale instance before installing rules
-pkill -x nfqws2 2>/dev/null || true
+# Stop any stale instance before installing rules (works even if procps/pkill is missing)
+if command -v pkill >/dev/null 2>&1; then
+    pkill -x nfqws2 2>/dev/null || true
+else
+    for PDIR in /proc/[0-9]*; do
+        if [ -r "$PDIR/comm" ] && [ "$(cat "$PDIR/comm" 2>/dev/null)" = "nfqws2" ]; then
+            kill -TERM "\${PDIR#/proc/}" 2>/dev/null || true
+        fi
+    done
+fi
 sleep 0.25 2>/dev/null || sleep 1
 
 # Best-effort load of netfilter/NFQUEUE kernel modules (safe no-op if built-in)

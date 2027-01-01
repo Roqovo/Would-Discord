@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getCleanLinuxEnv, isNfqwsAlive, startLinuxNfqwsWatcher } from "../network/linux-nfqws.mjs";
 import { probeDiscordConnectivity } from "../network/prober.mjs";
+import { startRustProxyIfAvailable } from "../network/rust-proxy.mjs";
 import { startTlsSplitProxy } from "../network/tls-split-proxy.mjs";
 import { getZapretStrategy, ZAPRET_STRATEGIES } from "../network/zapret-strategies.mjs";
 import {
@@ -323,16 +324,26 @@ export async function startDiscordSession(options = {}) {
     }
 
     if (resolvedMode === "builtin_tls") {
-        proxyServer = await startTlsSplitProxy({ splitAllHttps: false });
+        const proxyOpts = {
+            splitAllHttps: false,
+            tlsSplitEnabled: true,
+            tlsSplitMode: settings.tlsSplitMode === "multi_record" ? "multi_record" : "sni_record"
+        };
+        proxyServer = await startRustProxyIfAvailable(proxyOpts);
+        if (!proxyServer) {
+            proxyServer = await startTlsSplitProxy(proxyOpts);
+        }
+        const proxyEngine = proxyServer.engine || "js-tls-split";
         activeEngine = {
             mode: "builtin_tls",
+            proxyEngine,
             proxyPort: proxyServer.port,
             async stop() {
                 await proxyServer.close();
             }
         };
         extraDiscordArgs.push(`--proxy-server=http://127.0.0.1:${proxyServer.port}`);
-        onLog(`Встроенный DoH + TLS-Split прокси запущен на порту ${proxyServer.port}`);
+        onLog(`Встроенный DoH + TLS-Split прокси запущен (${proxyEngine}, mode=${proxyOpts.tlsSplitMode}, порт ${proxyServer.port})`);
     }
 
     onLog(`Запуск ${discord.channel}...`);
@@ -348,13 +359,37 @@ export async function startDiscordSession(options = {}) {
         });
     } else if (process.platform === "linux") {
         const cleanEnv = getCleanLinuxEnv();
-        await new Promise((resolve) => {
-            const killer = discord.flatpakId
-                ? spawn(discord.exePath, ["kill", discord.flatpakId], { stdio: "ignore", env: cleanEnv })
-                : spawn("pkill", ["-x", discord.channel], { stdio: "ignore", env: cleanEnv });
-            killer.on("exit", resolve);
-            killer.on("error", resolve);
-        });
+        if (discord.flatpakId) {
+            await new Promise((resolve) => {
+                const killer = spawn(discord.exePath, ["kill", discord.flatpakId], { stdio: "ignore", env: cleanEnv });
+                killer.on("exit", resolve);
+                killer.on("error", resolve);
+            });
+        } else {
+            const targetNames = new Set([discord.channel, discord.channel.toLowerCase()]);
+            if (discord.channel === "DiscordPTB") targetNames.add("discord-ptb");
+            if (discord.channel === "DiscordCanary") targetNames.add("discord-canary");
+            let killedViaPkill = false;
+            for (const name of targetNames) {
+                const ok = await new Promise((resolve) => {
+                    const killer = spawn("pkill", ["-x", name], { stdio: "ignore", env: cleanEnv });
+                    killer.on("exit", () => resolve(true));
+                    killer.on("error", () => resolve(false));
+                });
+                if (ok) killedViaPkill = true;
+            }
+            if (!killedViaPkill) {
+                try {
+                    for (const entry of fs.readdirSync("/proc")) {
+                        if (!/^\d+$/.test(entry)) continue;
+                        try {
+                            const comm = fs.readFileSync(`/proc/${entry}/comm`, "utf8").trim();
+                            if (targetNames.has(comm)) process.kill(Number(entry), "SIGTERM");
+                        } catch {}
+                    }
+                } catch {}
+            }
+        }
     }
     const spawnArgs = [...(Array.isArray(discord.launchPrefix) ? discord.launchPrefix : []), ...extraDiscordArgs];
     const discordProc = spawn(discord.exePath, spawnArgs, {
@@ -382,6 +417,7 @@ export async function startDiscordSession(options = {}) {
 
     return {
         mode: resolvedMode,
+        proxyEngine: proxyServer ? (proxyServer.engine || "js-tls-split") : null,
         discord,
         proxyPort: proxyServer?.port ?? null,
         process: discordProc,
@@ -401,16 +437,18 @@ export async function runAutoStrategyProbe(onLog) {
     }
 
     onLog?.("Прямое подключение ограничено. Тестирую встроенный TLS+DoH движок...");
-    const proxy = await startTlsSplitProxy({ splitAllHttps: false });
+    const proxyOpts = { splitAllHttps: false, tlsSplitEnabled: true };
+    const proxy = (await startRustProxyIfAvailable(proxyOpts)) || (await startTlsSplitProxy(proxyOpts));
     try {
         const viaTlsSplit = await probeDiscordConnectivity({ proxyPort: proxy.port });
         onLog?.(
             viaTlsSplit.allOk
-                ? "Встроенный TLS+DoH движок успешно открыл API, Gateway и CDN!"
+                ? `Встроенный TLS+DoH движок (${proxy.engine || "js-tls-split"}) успешно открыл API, Gateway и CDN!`
                 : "Встроенный движок частично ограничен — для полного доступа и голоса рекомендуется режим Zapret."
         );
         return {
             recommendedMode: viaTlsSplit.allOk ? "builtin_tls" : "zapret",
+            proxyEngine: proxy.engine || "js-tls-split",
             direct,
             viaTlsSplit
         };

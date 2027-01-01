@@ -243,6 +243,7 @@ async function runTests() {
     assert.match(guard, /trap cleanup EXIT INT TERM/);
     assert.match(guard, /OLD_GUARD_PID=/);
     assert.match(guard, /CUR_PID=/);
+    assert.ok(guard.includes('for PDIR in /proc/[0-9]*; do'), "guard must fall back to /proc when pkill is missing");
     assert.match(guard, /modprobe nfnetlink_queue/);
     assert.match(guard, /for BASE_RUN in \/run \/tmp \/var\/tmp;/);
     assert.match(guard, /chmod 0755 "\$CAND_WORK"/);
@@ -293,6 +294,7 @@ async function runTests() {
         assert.ok(typeof stateJson.version === "string" && /^\d+\.\d+\.\d+/.test(stateJson.version), "API state must expose semver version");
         assert.equal(typeof stateJson.platform, "string");
         assert.ok(stateJson.engineName === "nfqws2" || stateJson.engineName === "winws2");
+        assert.equal(typeof stateJson.rustProxyReady, "boolean");
         assert.ok(Array.isArray(stateJson.strategies) && stateJson.strategies.length >= 3);
 
         const diagRes = await fetch(`${app.appUrl}/api/diagnostics`);
@@ -301,6 +303,7 @@ async function runTests() {
         assert.equal(diagJson.app, "Would Discord");
         assert.equal(diagJson.version, stateJson.version);
         assert.equal(diagJson.engine, stateJson.engineName);
+        assert.equal(typeof diagJson.rustProxyReady, "boolean");
         assert.equal("token" in diagJson, false);
         assert.equal("ghToken" in diagJson, false);
 

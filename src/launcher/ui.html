@@ -372,13 +372,17 @@
       polkitWarn.style.display = "none";
     }
 
+    const proxyTag = state.runningProxyEngine
+      ? ` · Прокси: ${state.runningProxyEngine}`
+      : (state.rustProxyReady ? " · Прокси: Rust would-net готов" : " · Прокси: JS fallback");
     document.getElementById("modsInfo").textContent =
-      `Движок: ${engineLabel} · Плагины (${state.mods.plugins.length}): ${state.mods.plugins.join(", ") || "не найдены"} · Темы: ${state.mods.themes.length}`;
+      `Движок: ${engineLabel}${proxyTag} · Плагины (${state.mods.plugins.length}): ${state.mods.plugins.join(", ") || "не найдены"} · Темы: ${state.mods.themes.length}`;
 
     const pill = document.getElementById("sessionPill");
     const stopBtn = document.getElementById("stopBtn");
     if (state.running) {
-      pill.textContent = `Работает (${state.runningMode})`;
+      const modeDetail = state.runningProxyEngine ? `${state.runningMode} · ${state.runningProxyEngine}` : state.runningMode;
+      pill.textContent = `Работает (${modeDetail})`;
       pill.className = "pill ok";
       stopBtn.style.display = "inline-block";
     } else {
