@@ -36,6 +36,7 @@ enum class WouldThemePreset(
 ) {
     WOULD_RED("would_red", "Would Red", ModelUserSettings.THEME_DARKER, 0xFFF23044.toInt(), 0xFFB91326.toInt(), 0xFFF23044.toInt()),
     OBSIDIAN("obsidian", "Obsidian", ModelUserSettings.THEME_MIDNIGHT, 0xFF2B2233.toInt(), 0xFF141218.toInt(), 0xFFE54865.toInt()),
+    AMOLED("amoled", "AMOLED", ModelUserSettings.THEME_MIDNIGHT, 0xFF000000.toInt(), 0xFF0A0A0D.toInt(), 0xFFF23044.toInt()),
     CRIMSON_GOLD("crimson_gold", "Crimson Gold", ModelUserSettings.THEME_DARKER, 0xFFB91326.toInt(), 0xFFFFD54A.toInt(), 0xFFFFD54A.toInt()),
     CYBER_NEON("cyber_neon", "Cyber Neon", ModelUserSettings.THEME_MIDNIGHT, 0xFF19E3FF.toInt(), 0xFFFF3C9E.toInt(), 0xFF19E3FF.toInt()),
     MINIMAL_LIGHT("minimal_light", "Minimal Light", ModelUserSettings.THEME_LIGHT, 0xFFF23044.toInt(), 0xFFFFB4BC.toInt(), 0xFFD91E36.toInt()),

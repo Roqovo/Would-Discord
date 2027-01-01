@@ -56,6 +56,8 @@ object WouldSecurity {
         if (zoneIdx != -1) ip = ip.substring(0, zoneIdx)
         if (ip.isEmpty()) return true
 
+        WouldNetRustBridge.isPrivateOrReservedIp(ip)?.let { return it }
+
         if (IPV4_RE.matches(ip)) {
             return isPrivateOrReservedIpv4(ip)
         }
