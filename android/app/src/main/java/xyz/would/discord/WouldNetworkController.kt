@@ -206,8 +206,12 @@ object WouldNetworkController {
 
     fun isSocksFallbackActive(): Boolean = localSocksProxy.isRunning()
 
-    fun lastVpnError(): String? =
-        WouldVpnService.lastError ?: ByeDpiProxy.getLoadError() ?: tlsSplitProxy.lastError
+    fun lastVpnError(): String? = when (getBypassMode()) {
+        BypassMode.VPN -> WouldVpnService.lastError ?: ByeDpiProxy.getLoadError()
+        BypassMode.SOCKS -> ByeDpiProxy.getLoadError()
+        BypassMode.TLS_SPLIT -> tlsSplitProxy.lastError
+        BypassMode.DOH_ONLY, BypassMode.OFF -> null
+    }
 
     /**
      * Used by [ClientProxy] when no manual proxy is configured:

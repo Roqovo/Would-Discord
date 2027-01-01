@@ -135,6 +135,10 @@ public final class WouldVpnService extends VpnService {
         }
         proxy.stop();
         stopProtectServer();
+        try {
+            Thread.sleep(100L);
+        } catch (InterruptedException ignored) {
+        }
         startTunnel();
     }
 
@@ -228,7 +232,12 @@ public final class WouldVpnService extends VpnService {
             } catch (PackageManager.NameNotFoundException ignored) {
             }
 
-            ParcelFileDescriptor established = builder.establish();
+            ParcelFileDescriptor established;
+            try {
+                established = builder.establish();
+            } catch (SecurityException se) {
+                throw new IllegalStateException("Нет разрешения VPN (перезапустите обход)", se);
+            }
             if (established == null) {
                 throw new IllegalStateException("VPN establish() returned null (нет разрешения VPN)");
             }
