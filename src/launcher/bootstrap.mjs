@@ -474,11 +474,14 @@ async function ensureLinuxNfqwsInstalled(onLog) {
             fs.renameSync(nfqTmp, nfqDest);
             fs.chmodSync(nfqDest, 0o755);
 
-            // Extract core Lua libraries straight from the verified zapret2 tarball
+            // Extract core Lua libraries straight from the verified zapret2 tarball atomically
             for (const luaName of ["zapret-lib.lua", "zapret-antidpi.lua"]) {
                 const luaEntry = `zapret2-${ZAPRET2_VERSION}/lua/${luaName}`;
                 const luaBuf = await extractTarEntryBuffer(tarballPath, luaEntry, 2 * 1024 * 1024);
-                fs.writeFileSync(path.join(MANAGED_BIN_DIR, "lua", luaName), luaBuf, { mode: 0o644 });
+                const luaDest = path.join(MANAGED_BIN_DIR, "lua", luaName);
+                const luaTmp = `${luaDest}.part`;
+                fs.writeFileSync(luaTmp, luaBuf, { mode: 0o644 });
+                fs.renameSync(luaTmp, luaDest);
             }
         } finally {
             try { if (fs.existsSync(tarballPath)) fs.unlinkSync(tarballPath); } catch {}
@@ -564,11 +567,28 @@ export async function downloadAndInstallDiscord(onLog) {
     if (process.platform === "linux") {
         const tarPath = path.join(APP_DATA_DIR, "tmp", "discord-linux.tar.gz");
         const destDir = path.join(APP_DATA_DIR, "discord");
+        fs.mkdirSync(path.dirname(tarPath), { recursive: true });
         await downloadFile(DISCORD_LINUX_TARBALL_URL, tarPath, onLog, 120_000, 250 * 1024 * 1024);
+        // Verify gzip magic header (0x1f 0x8b) before invoking tar
+        const gzMagic = Buffer.alloc(2);
+        const gzFd = fs.openSync(tarPath, "r");
+        try {
+            fs.readSync(gzFd, gzMagic, 0, 2, 0);
+        } finally {
+            fs.closeSync(gzFd);
+        }
+        if (gzMagic[0] !== 0x1f || gzMagic[1] !== 0x8b) {
+            try { fs.unlinkSync(tarPath); } catch {}
+            throw new Error("Загруженный архив Discord не является корректным gzip/tar.gz файлом");
+        }
         onLog?.("Распаковка Discord для Linux...");
         try {
             fs.mkdirSync(destDir, { recursive: true });
-            await runCommandSimple("tar", ["-xzf", tarPath, "-C", destDir, "--strip-components=1"], 60_000);
+            await runCommandSimple("tar", ["--no-same-owner", "-xzf", tarPath, "-C", destDir, "--strip-components=1"], 60_000);
+            const discordBin = path.join(destDir, "Discord");
+            if (fs.existsSync(discordBin)) {
+                try { fs.chmodSync(discordBin, 0o755); } catch {}
+            }
         } finally {
             try { if (fs.existsSync(tarPath)) fs.unlinkSync(tarPath); } catch {}
         }
@@ -650,11 +670,16 @@ function resolveLinuxDesktopDir() {
 
 function escapeDesktopExecArg(arg) {
     return String(arg)
+        .replace(/[\r\n]/g, "")
         .replace(/%/g, "%%")
         .replace(/\\/g, "\\\\")
         .replace(/"/g, '\\"')
         .replace(/\$/g, "\\$")
         .replace(/`/g, "\\`");
+}
+
+function sanitizeDesktopValue(value) {
+    return String(value).replace(/[\r\n]/g, "");
 }
 
 export async function createDesktopShortcut() {
@@ -671,8 +696,9 @@ export async function createDesktopShortcut() {
             "Name=Would Discord",
             "Comment=Запуск Discord без VPN",
             `Exec="${escapeDesktopExecArg(targetSh)}"`,
-            `Path=${ROOT}`,
-            ...(fs.existsSync(iconPath) ? [`Icon=${iconPath}`] : []),
+            `Path=${sanitizeDesktopValue(ROOT)}`,
+            ...(fs.existsSync(iconPath) ? [`Icon=${sanitizeDesktopValue(iconPath)}`] : []),
+            "StartupWMClass=would-discord",
             "Terminal=false",
             "Categories=Network;InstantMessaging;",
             ""
