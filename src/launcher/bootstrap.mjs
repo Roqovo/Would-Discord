@@ -319,36 +319,47 @@ async function downloadFile(url, destPath, onLog, timeoutMs = 15_000, maxBytes =
         if (finalUrl.protocol !== "https:") {
             throw new Error(`Небезопасный редирект при скачивании: ${res.url}`);
         }
-        const contentLen = Number(res.headers.get("content-length") || 0);
+        const contentLen = Number(res.headers?.get?.("content-length") || 0);
         if (contentLen > maxBytes) {
             try { await res.body?.cancel(); } catch {}
             throw new Error(`Файл превышает допустимый размер (${maxBytes} Б)`);
         }
-        const chunks = [];
+        fs.mkdirSync(path.dirname(destPath), { recursive: true });
         let received = 0;
-        if (res.body && typeof res.body.getReader === "function") {
-            const reader = res.body.getReader();
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                const chunk = Buffer.from(value);
-                received += chunk.length;
-                if (received > maxBytes) {
-                    try { await reader.cancel(); } catch {}
+        let fd;
+        try {
+            fd = fs.openSync(tmpPath, "w");
+            if (res.body && typeof res.body.getReader === "function") {
+                const reader = res.body.getReader();
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    const chunk = Buffer.from(value);
+                    received += chunk.length;
+                    if (received > maxBytes) {
+                        try { await reader.cancel(); } catch {}
+                        throw new Error(`Скачанный файл превышает допустимый размер (${maxBytes} Б)`);
+                    }
+                    let offset = 0;
+                    while (offset < chunk.length) {
+                        offset += fs.writeSync(fd, chunk, offset, chunk.length - offset);
+                    }
+                }
+            } else {
+                const rawBuf = Buffer.from(await res.arrayBuffer());
+                if (rawBuf.length > maxBytes) {
                     throw new Error(`Скачанный файл превышает допустимый размер (${maxBytes} Б)`);
                 }
-                chunks.push(chunk);
+                let offset = 0;
+                while (offset < rawBuf.length) {
+                    offset += fs.writeSync(fd, rawBuf, offset, rawBuf.length - offset);
+                }
             }
-        } else {
-            const rawBuf = Buffer.from(await res.arrayBuffer());
-            if (rawBuf.length > maxBytes) {
-                throw new Error(`Скачанный файл превышает допустимый размер (${maxBytes} Б)`);
+        } finally {
+            if (fd !== undefined) {
+                try { fs.closeSync(fd); } catch {}
             }
-            chunks.push(rawBuf);
         }
-        const buf = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, received || undefined);
-        fs.mkdirSync(path.dirname(destPath), { recursive: true });
-        fs.writeFileSync(tmpPath, buf);
         fs.renameSync(tmpPath, destPath);
     } finally {
         clearTimeout(timer);

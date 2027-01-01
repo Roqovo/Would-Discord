@@ -73,6 +73,12 @@
       "icon": "assets/icon.png",
       "category": "Network",
       "executableName": "would-discord",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "would-discord",
+          "Keywords": "discord;dpi;bypass;voice;doh;"
+        }
+      },
       "synopsis": "Would Discord — Discord client with built-in DoH, TLS-Split and nfqws2 voice bypass",
       "target": [
         {
