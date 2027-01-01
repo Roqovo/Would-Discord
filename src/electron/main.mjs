@@ -18,6 +18,7 @@ import { clearDohCache, getDohProvider, isDiscordHost, resolveHost, setDohProvid
 import { isPrivateOrReservedIp } from "../network/ip-guard.mjs";
 import { getLinuxDiagnostics, readLogTail } from "../network/linux-nfqws.mjs";
 import { probeDiscordConnectivity } from "../network/prober.mjs";
+import { startRustProxyIfAvailable } from "../network/rust-proxy.mjs";
 import { startTlsSplitProxy } from "../network/tls-split-proxy.mjs";
 import { getZapretStrategy, ZAPRET_STRATEGIES } from "../network/zapret-strategies.mjs";
 
@@ -725,12 +726,17 @@ async function createMainWindow() {
     const smokeTestFallback = process.argv.includes("--smoke-test-fallback");
     const zapretAlreadyAlive = smokeTest ? await isZapretAlive() : false;
     appendDesktopLog(`Startup: platform=${process.platform} arch=${process.arch} electron=${process.versions.electron} version=${APP_VERSION_DESKTOP} disableGpu=${disableGpuBoot}`);
-    proxyServer = await startTlsSplitProxy({
+    const proxyOpts = {
         splitAllHttps: false,
         tlsSplitEnabled: !zapretAlreadyAlive,
         tlsSplitMode: initialSettings.tlsSplitMode === "multi_record" ? "multi_record" : "sni_record"
-    });
-    appendDesktopLog(`Proxy listening on 127.0.0.1:${proxyServer.port} (tlsSplit=${proxyServer.isTlsSplitEnabled()}, mode=${proxyServer.getTlsSplitMode()})`);
+    };
+    proxyServer = await startRustProxyIfAvailable(proxyOpts);
+    if (!proxyServer) {
+        proxyServer = await startTlsSplitProxy(proxyOpts);
+    }
+    const proxyEngine = proxyServer.engine || "js-tls-split";
+    appendDesktopLog(`Proxy listening on 127.0.0.1:${proxyServer.port} (engine=${proxyEngine}, tlsSplit=${proxyServer.isTlsSplitEnabled()}, mode=${proxyServer.getTlsSplitMode()})`);
     await applySessionProxy(zapretAlreadyAlive);
 
     const allowedPermissions = new Set(["media", "mediaKeySystem", "notifications", "clipboard-sanitized-write", "fullscreen"]);

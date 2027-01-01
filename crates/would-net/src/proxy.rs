@@ -1,0 +1,410 @@
+//! Lightweight pure-Rust HTTP CONNECT proxy with SSRF IP guards and TLS SNI splitting.
+
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use crate::domains::is_discord_host;
+use crate::ip_guard::is_private_or_reserved_addr;
+use crate::tls_split::{split_client_hello_multi, split_client_hello_record, SplitMode};
+
+const MAX_ACTIVE_CONNS: usize = 512;
+const MAX_CONNECT_HEADER_BYTES: usize = 8192;
+const MAX_CLIENT_HELLO_BYTES: usize = 16 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const IO_TIMEOUT: Duration = Duration::from_secs(120);
+const SPLIT_DELAY: Duration = Duration::from_millis(2);
+
+/// Configuration for `start_proxy`.
+#[derive(Clone, Debug)]
+pub struct ProxyConfig {
+    pub listen_host: String,
+    pub listen_port: u16,
+    pub split_mode: SplitMode,
+    pub split_all_https: bool,
+    pub domains: Vec<String>,
+}
+
+/// Running proxy handle with dynamic mode switching and graceful shutdown.
+pub struct ProxyHandle {
+    host: String,
+    port: u16,
+    shutdown: Arc<AtomicBool>,
+    mode: Arc<AtomicU8>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ProxyHandle {
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn split_mode(&self) -> SplitMode {
+        mode_from_u8(self.mode.load(Ordering::Relaxed))
+    }
+
+    pub fn set_split_mode(&self, mode: SplitMode) {
+        self.mode.store(mode_to_u8(mode), Ordering::Relaxed);
+    }
+
+    pub fn stop(&mut self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        // Unblock the accept loop immediately.
+        let _ = TcpStream::connect_timeout(
+            &SocketAddr::new(
+                self.host.parse::<IpAddr>().unwrap_or(IpAddr::from([127, 0, 0, 1])),
+                self.port,
+            ),
+            Duration::from_millis(200),
+        );
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for ProxyHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn mode_to_u8(mode: SplitMode) -> u8 {
+    match mode {
+        SplitMode::Off => 0,
+        SplitMode::SniRecord => 1,
+        SplitMode::MultiRecord => 2,
+    }
+}
+
+fn mode_from_u8(v: u8) -> SplitMode {
+    match v {
+        0 => SplitMode::Off,
+        2 => SplitMode::MultiRecord,
+        _ => SplitMode::SniRecord,
+    }
+}
+
+fn is_local_hostname(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    lower.is_empty() || lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local")
+}
+
+/// Parses `host:port` or `[ipv6]:port` from an HTTP CONNECT authority.
+pub fn parse_connect_target(raw: &str) -> Option<(String, u16)> {
+    let authority = raw.trim();
+    if authority.is_empty() {
+        return None;
+    }
+    let (host, port_str) = if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        let h = authority[1..end].trim();
+        let rest = &authority[end + 1..];
+        let p = if rest.is_empty() {
+            "443"
+        } else {
+            rest.strip_prefix(':')?
+        };
+        (h, p)
+    } else if let Some(idx) = authority.rfind(':') {
+        (authority[..idx].trim(), authority[idx + 1..].trim())
+    } else {
+        (authority, "443")
+    };
+    if host.is_empty() || host.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return None;
+    }
+    if port_str.is_empty() || port_str.len() > 5 || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let port = port_str.parse::<u16>().ok()?;
+    if port == 0 {
+        return None;
+    }
+    Some((host.to_string(), port))
+}
+
+fn read_connect_request(stream: &mut TcpStream) -> io::Result<(String, Vec<u8>)> {
+    let mut buf = Vec::with_capacity(512);
+    let mut tmp = [0u8; 1024];
+    loop {
+        let n = stream.read(&mut tmp)?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "empty request"));
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head_bytes = &buf[..pos];
+            let leftover = buf[pos + 4..].to_vec();
+            let head = String::from_utf8_lossy(head_bytes).to_string();
+            return Ok((head, leftover));
+        }
+        if buf.len() > MAX_CONNECT_HEADER_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "header too large"));
+        }
+    }
+}
+
+fn write_http_response(stream: &mut TcpStream, status: &str) {
+    let _ = stream.write_all(format!("HTTP/1.1 {status}\r\n\r\n").as_bytes());
+    let _ = stream.flush();
+}
+
+fn resolve_public_addr(host: &str, port: u16) -> Option<SocketAddr> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return if is_private_or_reserved_addr(ip) {
+            None
+        } else {
+            Some(SocketAddr::new(ip, port))
+        };
+    }
+    let addrs = (host, port).to_socket_addrs().ok()?;
+    for addr in addrs {
+        if !is_private_or_reserved_addr(addr.ip()) {
+            return Some(addr);
+        }
+    }
+    None
+}
+
+fn forward_with_tls_split(
+    mut client: TcpStream,
+    mut upstream: TcpStream,
+    initial: Vec<u8>,
+    mode: SplitMode,
+) {
+    let _ = client.set_nodelay(true);
+    let _ = upstream.set_nodelay(true);
+    let _ = client.set_read_timeout(Some(Duration::from_secs(10)));
+
+    let mut buffer = initial;
+    let mut tmp = [0u8; 2048];
+    let mut should_try_split = mode != SplitMode::Off;
+
+    while should_try_split {
+        if buffer.len() >= 2 && (buffer[0] != 0x16 || buffer[1] != 0x03) {
+            should_try_split = false;
+            break;
+        }
+        if buffer.len() >= 5 {
+            let expected = 5 + u16::from_be_bytes([buffer[3], buffer[4]]) as usize;
+            if expected > MAX_CLIENT_HELLO_BYTES {
+                should_try_split = false;
+                break;
+            }
+            if buffer.len() >= expected {
+                break;
+            }
+        }
+        match client.read(&mut tmp) {
+            Ok(0) | Err(_) => {
+                should_try_split = false;
+                break;
+            }
+            Ok(n) => buffer.extend_from_slice(&tmp[..n]),
+        }
+    }
+
+    let _ = client.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = client.set_write_timeout(Some(IO_TIMEOUT));
+    let _ = upstream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = upstream.set_write_timeout(Some(IO_TIMEOUT));
+
+    if should_try_split {
+        let mut wrote_split = false;
+        if mode == SplitMode::MultiRecord {
+            if let Some((parts, rest)) = split_client_hello_multi(&buffer, 96) {
+                wrote_split = true;
+                for (i, part) in parts.iter().enumerate() {
+                    if upstream.write_all(part).is_err() {
+                        return;
+                    }
+                    if i + 1 < parts.len() {
+                        thread::sleep(SPLIT_DELAY);
+                    }
+                }
+                if !rest.is_empty() && upstream.write_all(&rest).is_err() {
+                    return;
+                }
+            }
+        } else if let Some((part1, part2, rest)) = split_client_hello_record(&buffer) {
+            wrote_split = true;
+            if upstream.write_all(&part1).is_err() {
+                return;
+            }
+            thread::sleep(SPLIT_DELAY);
+            if upstream.write_all(&part2).is_err() {
+                return;
+            }
+            if !rest.is_empty() && upstream.write_all(&rest).is_err() {
+                return;
+            }
+        }
+        if !wrote_split && !buffer.is_empty() && upstream.write_all(&buffer).is_err() {
+            return;
+        }
+    } else if !buffer.is_empty() && upstream.write_all(&buffer).is_err() {
+        return;
+    }
+
+    if let (Ok(mut c_read), Ok(mut u_write)) = (client.try_clone(), upstream.try_clone()) {
+        let c2u = thread::spawn(move || {
+            let _ = io::copy(&mut c_read, &mut u_write);
+        });
+        let _ = io::copy(&mut upstream, &mut client);
+        let _ = c2u.join();
+    }
+}
+
+fn handle_client(
+    mut client: TcpStream,
+    mode: Arc<AtomicU8>,
+    split_all_https: bool,
+    domains: Arc<Vec<String>>,
+) {
+    let _ = client.set_read_timeout(Some(CONNECT_TIMEOUT));
+    let _ = client.set_write_timeout(Some(CONNECT_TIMEOUT));
+
+    let (head, leftover) = match read_connect_request(&mut client) {
+        Ok(v) => v,
+        Err(_) => {
+            write_http_response(&mut client, "400 Bad Request");
+            return;
+        }
+    };
+    let first_line = head.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("");
+    if !method.eq_ignore_ascii_case("CONNECT") {
+        write_http_response(&mut client, "405 Method Not Allowed");
+        return;
+    }
+    let Some((host, port)) = parse_connect_target(target) else {
+        write_http_response(&mut client, "400 Bad Request");
+        return;
+    };
+    if is_local_hostname(&host) {
+        write_http_response(&mut client, "403 Forbidden");
+        return;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_private_or_reserved_addr(ip) {
+            write_http_response(&mut client, "403 Forbidden");
+            return;
+        }
+    }
+    let Some(upstream_addr) = resolve_public_addr(&host, port) else {
+        write_http_response(&mut client, "502 Bad Gateway");
+        return;
+    };
+    let upstream = match TcpStream::connect_timeout(&upstream_addr, CONNECT_TIMEOUT) {
+        Ok(s) => s,
+        Err(_) => {
+            write_http_response(&mut client, "502 Bad Gateway");
+            return;
+        }
+    };
+
+    write_http_response(&mut client, "200 Connection Established");
+    let use_split = split_all_https || is_discord_host(&host, &domains);
+    let cur_mode = if use_split {
+        mode_from_u8(mode.load(Ordering::Relaxed))
+    } else {
+        SplitMode::Off
+    };
+    forward_with_tls_split(client, upstream, leftover, cur_mode);
+}
+
+/// Starts the local HTTP CONNECT proxy on a background thread.
+pub fn start_proxy(config: ProxyConfig) -> io::Result<ProxyHandle> {
+    let bind_addr = format!("{}:{}", config.listen_host, config.listen_port);
+    let listener = TcpListener::bind(&bind_addr)?;
+    let local_addr = listener.local_addr()?;
+    let port = local_addr.port();
+    let host = local_addr.ip().to_string();
+
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let mode = Arc::new(AtomicU8::new(mode_to_u8(config.split_mode)));
+    let domains = Arc::new(config.domains);
+    let active = Arc::new(AtomicUsize::new(0));
+
+    let shutdown_bg = Arc::clone(&shutdown);
+    let mode_bg = Arc::clone(&mode);
+    let domains_bg = Arc::clone(&domains);
+    let active_bg = Arc::clone(&active);
+    let split_all_https = config.split_all_https;
+
+    let thread = thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if shutdown_bg.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(mut client) = incoming else {
+                continue;
+            };
+            if active_bg.load(Ordering::Relaxed) >= MAX_ACTIVE_CONNS {
+                write_http_response(&mut client, "503 Service Unavailable");
+                continue;
+            }
+            let active_conn = Arc::clone(&active_bg);
+            let mode_conn = Arc::clone(&mode_bg);
+            let domains_conn = Arc::clone(&domains_bg);
+            active_conn.fetch_add(1, Ordering::Relaxed);
+            thread::spawn(move || {
+                handle_client(client, mode_conn, split_all_https, domains_conn);
+                active_conn.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+    });
+
+    Ok(ProxyHandle {
+        host,
+        port,
+        shutdown,
+        mode,
+        thread: Some(thread),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_connect_targets() {
+        assert_eq!(parse_connect_target("discord.com:443"), Some(("discord.com".into(), 443)));
+        assert_eq!(parse_connect_target("[::1]:8443"), Some(("::1".into(), 8443)));
+        assert_eq!(parse_connect_target("discord.com"), Some(("discord.com".into(), 443)));
+        assert_eq!(parse_connect_target("bad host:443"), None);
+        assert_eq!(parse_connect_target("discord.com:0"), None);
+        assert_eq!(parse_connect_target("discord.com:99999"), None);
+    }
+
+    #[test]
+    fn rejects_private_connect_target() {
+        let mut handle = start_proxy(ProxyConfig {
+            listen_host: "127.0.0.1".into(),
+            listen_port: 0,
+            split_mode: SplitMode::SniRecord,
+            split_all_https: false,
+            domains: vec!["discord.com".into()],
+        })
+        .expect("proxy must bind");
+
+        let mut sock = TcpStream::connect(("127.0.0.1", handle.port())).expect("connect");
+        sock.write_all(b"CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1:443\r\n\r\n")
+            .expect("write");
+        let mut resp = String::new();
+        sock.read_to_string(&mut resp).expect("read");
+        assert!(resp.starts_with("HTTP/1.1 403"), "unexpected: {resp}");
+        handle.stop();
+    }
+}

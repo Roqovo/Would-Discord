@@ -22,6 +22,16 @@ jobs:
           node-version: "22"
           cache: "npm"
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and test Rust network core (would-net)
+        run: |
+          cargo test --workspace
+          cargo build --release --package would-net
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          Copy-Item -Force "target\release\would-net.exe" "bin\would-net.exe"
+
       - name: Install dependencies
         run: npm ci
 
@@ -55,6 +65,17 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and test Rust network core (would-net)
+        run: |
+          cargo test --workspace
+          cargo build --release --package would-net
+          mkdir -p bin
+          cp -f target/release/would-net bin/would-net
+          chmod +x bin/would-net
 
       - name: Install dependencies
         run: npm ci

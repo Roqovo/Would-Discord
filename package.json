@@ -32,6 +32,15 @@
       "assets/**/*",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "bin",
+        "to": "bin",
+        "filter": [
+          "would-net*"
+        ]
+      }
+    ],
     "win": {
       "icon": "assets/icon.ico",
       "signExecutable": false,

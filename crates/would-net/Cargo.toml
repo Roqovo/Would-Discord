@@ -1,0 +1,24 @@
+[package]
+name = "would-net"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight pure-Rust network core (IP guard, Discord domain matcher, TLS ClientHello SNI splitter, HTTP CONNECT proxy)"
+license = "MIT"
+
+[lib]
+name = "would_net"
+path = "src/lib.rs"
+
+[[bin]]
+name = "would-net"
+path = "src/main.rs"
+
+[dependencies]
+# Zero external dependencies in core for fast cross-platform builds (Windows, Linux, Android NDK)
+# and minimal binary/memory footprint.
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
