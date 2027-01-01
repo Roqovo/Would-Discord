@@ -24,8 +24,9 @@ import java.util.concurrent.CompletionService;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -66,8 +67,25 @@ public final class DohResolver {
     private final Set<String> discordDomains = new HashSet<>();
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<String>> inFlight = new ConcurrentHashMap<>();
-    private final ExecutorService dohPool = Executors.newCachedThreadPool();
+    private final ExecutorService dohPool = createDohPool();
     private final AtomicLong cacheEpoch = new AtomicLong(0L);
+
+    private static ExecutorService createDohPool() {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                10,
+                10,
+                30L,
+                TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(),
+                r -> {
+                    Thread t = new Thread(r, "WouldDohWorker");
+                    t.setDaemon(true);
+                    return t;
+                }
+        );
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
 
     public DohResolver(Context context) {
         Context appCtx = context.getApplicationContext();
