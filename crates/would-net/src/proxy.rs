@@ -45,6 +45,13 @@ impl ResolveBridge {
         id
     }
 
+    /// Cancels and removes a pending request (e.g. when sending the RPC fails).
+    pub fn cancel(&self, id: u64) {
+        if let Ok(mut map) = self.pending.lock() {
+            map.remove(&id);
+        }
+    }
+
     /// Completes a pending request with `Some(ip)` or `None` on failure.
     pub fn complete(&self, id: u64, ip: Option<IpAddr>) {
         if let Ok(mut map) = self.pending.lock() {

@@ -116,17 +116,17 @@ fn main() -> ExitCode {
                 .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
                 .collect();
             if safe_host.is_empty() {
-                bridge_fn.complete(id, None);
+                bridge_fn.cancel(id);
                 return None;
             }
             if let Ok(mut out) = out_fn.lock() {
                 if writeln!(out, "{{\"event\":\"resolve\",\"id\":{id},\"host\":\"{safe_host}\"}}").is_err() {
-                    bridge_fn.complete(id, None);
+                    bridge_fn.cancel(id);
                     return None;
                 }
                 let _ = out.flush();
             } else {
-                bridge_fn.complete(id, None);
+                bridge_fn.cancel(id);
                 return None;
             }
             bridge_fn.wait(id, Duration::from_secs(5))
