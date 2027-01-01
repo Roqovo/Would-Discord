@@ -2,6 +2,7 @@ import http from "node:http";
 import net from "node:net";
 import tls from "node:tls";
 import { resolveHost } from "./doh-resolver.mjs";
+import { isPrivateOrReservedIp } from "./ip-guard.mjs";
 
 const TARGETS = [
     { id: "api", label: "Discord API", host: "discord.com", path: "/api/v10/gateway", ws: false },
@@ -41,6 +42,9 @@ async function probeTarget(target, proxyPort = null, timeoutMs = 4500) {
             rawSocket = await connectViaProxy(proxyPort, target.host, 443, timeoutMs);
         } else {
             const { ip } = await resolveHost(target.host, timeoutMs);
+            if (!ip || isPrivateOrReservedIp(ip)) {
+                throw new Error(`Resolved non-public IP for ${target.host}`);
+            }
             rawSocket = await new Promise((resolve, reject) => {
                 const sock = net.createConnection({ host: ip, port: 443 });
                 const timer = setTimeout(() => sock.destroy(new Error("TCP timeout")), timeoutMs);
