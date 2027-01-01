@@ -33,10 +33,10 @@ jobs:
           node-version: "22"
           cache: "npm"
 
-      - name: Install system tools (nftables)
+      - name: Install system tools (nftables, xvfb)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq nftables
+          sudo apt-get install -y -qq nftables xvfb
 
       - name: Install dependencies
         run: npm ci
@@ -156,6 +156,12 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npm run dist:linux
+
+      - name: Smoke-test packaged Linux Electron binary via xvfb
+        run: |
+          echo "chrome-sandbox mode: $(stat -c '%a' dist/linux-unpacked/chrome-sandbox 2>/dev/null || echo missing)"
+          xvfb-run -a timeout 25 dist/linux-unpacked/would-discord --no-sandbox --smoke-test-fallback
+          xvfb-run -a timeout 25 dist/linux-unpacked/would-discord --no-sandbox --smoke-test
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4

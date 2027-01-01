@@ -16,6 +16,7 @@ import {
 import { isZapretAlive, startZapretWatcher } from "../launcher/launcher.mjs";
 import { clearDohCache, getDohProvider, isDiscordHost, resolveHost, setDohProvider } from "../network/doh-resolver.mjs";
 import { isPrivateOrReservedIp } from "../network/ip-guard.mjs";
+import { getLinuxDiagnostics, readLogTail } from "../network/linux-nfqws.mjs";
 import { probeDiscordConnectivity } from "../network/prober.mjs";
 import { startTlsSplitProxy } from "../network/tls-split-proxy.mjs";
 import { getZapretStrategy, ZAPRET_STRATEGIES } from "../network/zapret-strategies.mjs";
@@ -23,6 +24,8 @@ import { getZapretStrategy, ZAPRET_STRATEGIES } from "../network/zapret-strategi
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
 const PRELOAD_PATH = path.join(__dirname, "preload.cjs");
+const FALLBACK_HTML_PATH = path.join(__dirname, "fallback.html");
+const DESKTOP_LOG_FILE = path.join(APP_DATA_DIR, "desktop.log");
 const THEMES_DIR = path.join(ROOT, "src", "themes");
 const PLUGINS_DIR = path.join(ROOT, "src", "plugins");
 const ICONS_DIR = path.join(ROOT, "assets", "icons");
@@ -59,9 +62,69 @@ let voiceStarting = false;
 let appClosing = false;
 let lastVoiceError = null;
 let retryLoadTimer = null;
+let loadWatchdogTimer = null;
+let emptyMountTimer = null;
 let ownerUnlockedSession = false;
 let failedPinAttempts = 0;
 let pinLockoutUntil = 0;
+let gpuCrashCount = 0;
+let lastLoadErrorText = "";
+let fallbackViewState = {
+    mode: "loading",
+    title: "Подключение к Discord...",
+    detail: "Запускаем встроенный DoH + TLS-Split прокси.",
+    errorText: ""
+};
+const recentDesktopLogs = [];
+const MAX_DESKTOP_LOG_BYTES = 64 * 1024;
+
+function appendDesktopLog(msg) {
+    const line = `[${new Date().toISOString()}] ${String(msg || "").slice(0, 600)}`;
+    recentDesktopLogs.push(line);
+    if (recentDesktopLogs.length > 40) recentDesktopLogs.shift();
+    try {
+        fs.mkdirSync(APP_DATA_DIR, { recursive: true });
+        if (fs.existsSync(DESKTOP_LOG_FILE) && fs.statSync(DESKTOP_LOG_FILE).size > MAX_DESKTOP_LOG_BYTES) {
+            const tail = readLogTail(DESKTOP_LOG_FILE, 24 * 1024);
+            fs.writeFileSync(DESKTOP_LOG_FILE, tail + "\n", "utf8");
+        }
+        fs.appendFileSync(DESKTOP_LOG_FILE, line + "\n", "utf8");
+    } catch {
+        // ignore log write errors
+    }
+}
+
+function isLocalFallbackUrl(rawUrl) {
+    try {
+        const u = new URL(String(rawUrl || ""));
+        if (u.protocol !== "file:") return false;
+        const resolved = path.resolve(fileURLToPath(u));
+        return resolved === path.resolve(FALLBACK_HTML_PATH);
+    } catch {
+        return false;
+    }
+}
+
+function assertLocalFallbackSender(ev) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        throw new Error("Главное окно недоступно");
+    }
+    const senderFrame = ev?.senderFrame;
+    const expectedFrame = mainWindow.webContents.mainFrame;
+    if (!senderFrame || !expectedFrame || senderFrame.routingId !== expectedFrame.routingId || senderFrame.processId !== expectedFrame.processId) {
+        throw new Error("IPC запрещён вне главного фрейма");
+    }
+    if (!isLocalFallbackUrl(senderFrame.url)) {
+        throw new Error("Recovery IPC доступен только на локальном экране восстановления");
+    }
+}
+
+function handleRecovery(channel, handler) {
+    ipcMain.handle(channel, async (ev, ...args) => {
+        assertLocalFallbackSender(ev);
+        return handler(ev, ...args);
+    });
+}
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SAFE_USER_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -417,12 +480,19 @@ async function publishBadgesToGitHub(registryObj, ghToken) {
 }
 
 // Enable DoH (and PipeWire WebRTC screen capture on Linux Wayland) in Chromium network stack
+const bootSettings = loadUserSettings();
+const disableGpuBoot = Boolean(bootSettings.disableGpu || process.argv.includes("--wd-disable-gpu"));
+if (disableGpuBoot) {
+    app.disableHardwareAcceleration();
+    app.commandLine.appendSwitch("disable-gpu-compositing");
+    appendDesktopLog("Hardware acceleration disabled (safe GPU mode).");
+}
 const DOH_TEMPLATES = {
     cloudflare: "https://1.1.1.1/dns-query{?dns}",
     google: "https://8.8.8.8/dns-query{?dns}",
     quad9: "https://9.9.9.9/dns-query{?dns}"
 };
-const initialDohProvider = loadUserSettings().dohProvider || "cloudflare";
+const initialDohProvider = bootSettings.dohProvider || "cloudflare";
 setDohProvider(initialDohProvider);
 const chromiumFeatures = [];
 if (initialDohProvider !== "off") {
@@ -505,17 +575,138 @@ function escapeHtmlBasic(str) {
         .replace(/"/g, "&quot;");
 }
 
-function showStatusPage(title, detail) {
+function clearLoadTimers() {
+    if (retryLoadTimer) {
+        clearTimeout(retryLoadTimer);
+        retryLoadTimer = null;
+    }
+    if (loadWatchdogTimer) {
+        clearTimeout(loadWatchdogTimer);
+        loadWatchdogTimer = null;
+    }
+    if (emptyMountTimer) {
+        clearTimeout(emptyMountTimer);
+        emptyMountTimer = null;
+    }
+}
+
+async function buildRecoveryStatePayload() {
+    const settings = loadUserSettings();
+    const alive = await isZapretAlive().catch(() => false);
+    return {
+        ...fallbackViewState,
+        version: APP_VERSION_DESKTOP,
+        platformOs: process.platform,
+        engineName: VOICE_ENGINE_NAME,
+        voiceActive: alive,
+        dohProvider: getDohProvider(),
+        tlsSplitMode: proxyServer?.getTlsSplitMode?.() || settings.tlsSplitMode || "sni_record",
+        proxyPort: proxyServer?.port && proxyServer?.isTlsSplitEnabled?.() ? proxyServer.port : null,
+        disableGpu: disableGpuBoot || Boolean(settings.disableGpu),
+        lastVoiceError: lastVoiceError || ""
+    };
+}
+
+let APP_VERSION_DESKTOP = "0.7.14";
+try {
+    APP_VERSION_DESKTOP = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version || APP_VERSION_DESKTOP;
+} catch {}
+
+function showStatusPage(title, detail, options = {}) {
+    fallbackViewState = {
+        mode: options.mode || "loading",
+        title: String(title || "Подключение к Discord..."),
+        detail: String(detail || ""),
+        errorText: String(options.errorText || "")
+    };
     if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve();
-    const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>
-      body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#141218;color:#f5ecee;font-family:"Segoe UI",system-ui,sans-serif;text-align:center;padding:24px}
-      .card{max-width:460px;background:#1d1920;border:1px solid rgba(242,48,68,.35);border-radius:18px;padding:28px 30px;box-shadow:0 16px 40px rgba(0,0,0,.45)}
-      .spin{width:32px;height:32px;border:3px solid rgba(242,48,68,.25);border-top-color:#f23044;border-radius:50%;margin:0 auto 16px;animation:s .9s linear infinite}
-      @keyframes s{to{transform:rotate(360deg)}}
-      h1{font-size:18px;margin:0 0 8px}
-      p{font-size:13px;color:#b8a9ac;margin:0;line-height:1.5}
-    </style></head><body><div class="card"><div class="spin"></div><h1>${escapeHtmlBasic(title)}</h1><p>${escapeHtmlBasic(detail)}</p></div></body></html>`;
-    return mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+    const curUrl = mainWindow.webContents.getURL() || "";
+    if (isLocalFallbackUrl(curUrl)) {
+        buildRecoveryStatePayload()
+            .then((payload) => {
+                if (mainWindow && !mainWindow.isDestroyed() && isLocalFallbackUrl(mainWindow.webContents.getURL())) {
+                    mainWindow.webContents.send("would:recovery-update", payload);
+                }
+            })
+            .catch(() => {});
+        return Promise.resolve();
+    }
+    return mainWindow.loadFile(FALLBACK_HTML_PATH).catch(() => {});
+}
+
+function explainNetError(code, desc) {
+    const hints = {
+        [-7]: "Таймаут соединения — провайдер режет трафик или недоступен DoH. Попробуй Multi-Record или включи системный обход.",
+        [-100]: "Соединение закрыто сервером или ТСПУ (ERR_CONNECTION_CLOSED). Попробуй Multi-Record или системный обход.",
+        [-101]: "Соединение сброшено (ERR_CONNECTION_RESET) — классическая блокировка DPI. Включи Multi-Record или системный обход.",
+        [-102]: "Соединение отклонено (ERR_CONNECTION_REFUSED).",
+        [-105]: "Не удалось разрешить домен (ERR_NAME_NOT_RESOLVED). Попробуй сменить DoH (Cloudflare / Google / Quad9).",
+        [-106]: "Нет подключения к интернету (ERR_INTERNET_DISCONNECTED).",
+        [-118]: "Таймаут ответа от Discord (ERR_CONNECTION_TIMED_OUT). Включи системный обход или смени стратегию.",
+        [-130]: "Ошибка локального прокси (ERR_PROXY_CONNECTION_FAILED)."
+    };
+    const extra = hints[code] || "Проверь интернет, смени DoH / TLS-Split или включи системный обход.";
+    return `Код ${code}${desc ? ` (${desc})` : ""}. ${extra}`;
+}
+
+function startDiscordLoadWithWatchdog() {
+    if (appClosing || !mainWindow || mainWindow.isDestroyed()) return;
+    if (loadWatchdogTimer) {
+        clearTimeout(loadWatchdogTimer);
+        loadWatchdogTimer = null;
+    }
+    if (emptyMountTimer) {
+        clearTimeout(emptyMountTimer);
+        emptyMountTimer = null;
+    }
+    loadWatchdogTimer = setTimeout(() => {
+        loadWatchdogTimer = null;
+        if (appClosing || !mainWindow || mainWindow.isDestroyed()) return;
+        const cur = mainWindow.webContents.getURL() || "";
+        if (!isTrustedDiscordUrl(cur) && !voiceStarting) {
+            appendDesktopLog(`Load watchdog fired (url=${cur || "empty"})`);
+            showStatusPage(
+                "Не удалось открыть Discord",
+                "Подключение зависло (возможно, провайдер режет TLS или DoH). Переключи TLS-Split на Multi-Record или включи системный обход ниже.",
+                { mode: "error", errorText: lastLoadErrorText || "Таймаут загрузки https://discord.com/app (12 с)." }
+            );
+        }
+    }, 12_000);
+    mainWindow.loadURL("https://discord.com/app").catch((err) => {
+        appendDesktopLog(`loadURL rejected: ${err?.message || err}`);
+    });
+}
+
+function scheduleEmptyMountCheck(attempt = 1) {
+    if (appClosing || !mainWindow || mainWindow.isDestroyed()) return;
+    if (emptyMountTimer) clearTimeout(emptyMountTimer);
+    const delayMs = attempt === 1 ? 9000 : 8000;
+    emptyMountTimer = setTimeout(async () => {
+        emptyMountTimer = null;
+        if (appClosing || !mainWindow || mainWindow.isDestroyed()) return;
+        const cur = mainWindow.webContents.getURL() || "";
+        if (!isTrustedDiscordUrl(cur)) return;
+        try {
+            const hasContent = await mainWindow.webContents.executeJavaScript(
+                "Boolean(document.body && ((document.getElementById('app-mount') && document.getElementById('app-mount').childElementCount > 0) || (document.body.innerText && document.body.innerText.trim().length > 20)))",
+                false
+            );
+            if (!hasContent) {
+                if (attempt < 2) {
+                    scheduleEmptyMountCheck(2);
+                    return;
+                }
+                appendDesktopLog(`Empty #app-mount detected on ${cur}`);
+                showStatusPage(
+                    "Discord загрузился пустым (тёмный экран)",
+                    "HTML открылся, но скрипты или CDN Discord не прогрузились. Переключись на Multi-Record, смени DoH или включи системный обход.",
+                    { mode: "error", errorText: "Пустой интерфейс Discord (#app-mount пуст через 17 с)." }
+                );
+            }
+        } catch (err) {
+            appendDesktopLog(`Empty mount check failed: ${err?.message || err}`);
+        }
+    }, delayMs);
 }
 
 function scheduleDiscordRetry(delayMs = 3500) {
@@ -523,7 +714,7 @@ function scheduleDiscordRetry(delayMs = 3500) {
     retryLoadTimer = setTimeout(() => {
         retryLoadTimer = null;
         if (!appClosing && mainWindow && !mainWindow.isDestroyed() && !isTrustedDiscordUrl(mainWindow.webContents.getURL())) {
-            mainWindow.loadURL("https://discord.com/app").catch(() => {});
+            startDiscordLoadWithWatchdog();
         }
     }, delayMs);
 }
@@ -531,12 +722,15 @@ function scheduleDiscordRetry(delayMs = 3500) {
 async function createMainWindow() {
     const initialSettings = loadUserSettings();
     const smokeTest = process.argv.includes("--smoke-test");
+    const smokeTestFallback = process.argv.includes("--smoke-test-fallback");
     const zapretAlreadyAlive = smokeTest ? await isZapretAlive() : false;
+    appendDesktopLog(`Startup: platform=${process.platform} arch=${process.arch} electron=${process.versions.electron} version=${APP_VERSION_DESKTOP} disableGpu=${disableGpuBoot}`);
     proxyServer = await startTlsSplitProxy({
         splitAllHttps: false,
         tlsSplitEnabled: !zapretAlreadyAlive,
         tlsSplitMode: initialSettings.tlsSplitMode === "multi_record" ? "multi_record" : "sni_record"
     });
+    appendDesktopLog(`Proxy listening on 127.0.0.1:${proxyServer.port} (tlsSplit=${proxyServer.isTlsSplitEnabled()}, mode=${proxyServer.getTlsSplitMode()})`);
     await applySessionProxy(zapretAlreadyAlive);
 
     const allowedPermissions = new Set(["media", "mediaKeySystem", "notifications", "clipboard-sanitized-write", "fullscreen"]);
@@ -556,7 +750,7 @@ async function createMainWindow() {
         height: 800,
         minWidth: 940,
         minHeight: 600,
-        show: !smokeTest,
+        show: !(smokeTest || smokeTestFallback),
         title: "Would Discord",
         icon: iconPath ? nativeImage.createFromPath(iconPath) : undefined,
         backgroundColor: "#141218",
@@ -566,6 +760,15 @@ async function createMainWindow() {
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true
+        }
+    });
+
+    mainWindow.webContents.on("console-message", (ev, legacyLevel, legacyMessage) => {
+        const isObj = ev && typeof ev === "object" && "level" in ev;
+        const level = isObj ? ev.level : legacyLevel;
+        const message = isObj ? ev.message : legacyMessage;
+        if (level === "error" || (typeof level === "number" && level >= 3)) {
+            appendDesktopLog(`Renderer console error: ${String(message || "").slice(0, 300)}`);
         }
     });
 
@@ -594,6 +797,7 @@ async function createMainWindow() {
 
     mainWindow.webContents.on("will-navigate", (ev, navUrl) => {
         if (ev.frame && ev.frame !== mainWindow.webContents.mainFrame) return;
+        if (isLocalFallbackUrl(navUrl)) return;
         if (!isTrustedDiscordUrl(navUrl)) {
             ev.preventDefault();
             const safeExternal = parseExternalHttpUrl(navUrl, false);
@@ -603,12 +807,13 @@ async function createMainWindow() {
 
     mainWindow.webContents.on("render-process-gone", (_ev, details) => {
         if (appClosing || mainWindow.isDestroyed()) return;
+        appendDesktopLog(`Renderer gone: ${details?.reason} exit=${details?.exitCode}`);
         console.error("[Would Discord] Renderer gone:", details?.reason);
         showStatusPage(
             "Перезапуск интерфейса...",
-            "Окно Discord было неожиданно закрыто (" + String(details?.reason || "сбой") + "). Переподключаюсь..."
+            "Окно Discord неожиданно закрылось (" + String(details?.reason || "сбой") + "). Попробуй «Безопасный режим GPU», если ошибка повторяется.",
+            { mode: "error", errorText: `Renderer gone: ${details?.reason || "unknown"} (code=${details?.exitCode ?? "?"})` }
         );
-        scheduleDiscordRetry(2000);
     });
 
     mainWindow.webContents.on("will-redirect", (ev, navUrl) => {
@@ -620,10 +825,16 @@ async function createMainWindow() {
 
     mainWindow.webContents.on("did-finish-load", async () => {
         const loadedUrl = mainWindow.webContents.getURL();
+        appendDesktopLog(`did-finish-load: ${loadedUrl}`);
         if (isTrustedDiscordUrl(loadedUrl)) {
+            lastLoadErrorText = "";
             if (retryLoadTimer) {
                 clearTimeout(retryLoadTimer);
                 retryLoadTimer = null;
+            }
+            if (loadWatchdogTimer) {
+                clearTimeout(loadWatchdogTimer);
+                loadWatchdogTimer = null;
             }
             const css = readEnabledThemesCss();
             if (css) {
@@ -633,8 +844,27 @@ async function createMainWindow() {
             if (js) {
                 await mainWindow.webContents.executeJavaScript(js, true).catch((err) => {
                     console.error("[Would Discord] Plugin inject error:", err?.message || err);
+                    appendDesktopLog(`Plugin inject error: ${err?.message || err}`);
                 });
             }
+            if (!smokeTest && !smokeTestFallback) {
+                scheduleEmptyMountCheck(1);
+            }
+        }
+        if (smokeTestFallback && isLocalFallbackUrl(loadedUrl)) {
+            const ok = await mainWindow.webContents.executeJavaScript(
+                "Boolean(window.WouldRecovery && document.getElementById('retryBtn') && document.getElementById('voiceBtn'))",
+                false
+            );
+            if (!ok) {
+                console.error("[Would Discord] Fallback smoke test FAIL: bridge or DOM missing");
+                app.exit(1);
+                return;
+            }
+            const st = await mainWindow.webContents.executeJavaScript("window.WouldRecovery.getState()", false);
+            console.log("[Would Discord] Fallback smoke test OK:", JSON.stringify({ engine: st.engineName, platform: st.platformOs, proxyPort: st.proxyPort }));
+            app.quit();
+            return;
         }
         if (smokeTest) {
             console.log("[Would Discord] Smoke test OK:", loadedUrl, "| title:", mainWindow.getTitle());
@@ -642,7 +872,13 @@ async function createMainWindow() {
         }
     });
 
-    if (smokeTest) {
+    if (smokeTestFallback) {
+        await showStatusPage(
+            "Подключение к Discord...",
+            "Проверка локального экрана восстановления.",
+            { mode: "loading" }
+        );
+    } else if (smokeTest) {
         mainWindow.webContents.on("did-fail-load", (_ev, code, desc, url) => {
             console.error("[Would Discord] Smoke test FAIL:", code, desc, url);
             app.exit(1);
@@ -654,22 +890,36 @@ async function createMainWindow() {
     } else {
         mainWindow.webContents.on("did-fail-load", (_ev, code, desc, url, isMainFrame) => {
             if (!isMainFrame || code === -3) return;
-            if (!String(url || "").startsWith("https://discord.com")) return;
+            if (isLocalFallbackUrl(url)) return;
+            const text = explainNetError(code, desc);
+            lastLoadErrorText = text;
+            appendDesktopLog(`did-fail-load: ${code} ${desc} ${url}`);
             console.error("[Would Discord] Load failed:", code, desc, url);
-            const hint = voiceStarting
-                ? `Запускаю системный обход (${VOICE_ENGINE_NAME})... После запуска подключусь автоматически.`
-                : `Ошибка ${code}${desc ? ` (${desc})` : ""}. Проверьте интернет/обход (${VOICE_ENGINE_NAME}). Повтор через 3.5 с...`;
-            showStatusPage("Подключение к Discord...", hint);
-            scheduleDiscordRetry(3500);
+            if (loadWatchdogTimer) {
+                clearTimeout(loadWatchdogTimer);
+                loadWatchdogTimer = null;
+            }
+            const title = voiceStarting ? "Запускаем системный обход..." : "Не удалось подключиться к Discord";
+            const detail = voiceStarting
+                ? `Поднимаю ${VOICE_ENGINE_NAME}, после запуска Discord откроется автоматически.`
+                : "Выбери Multi-Record, смени DoH или включи системный обход голоса + TCP прямо здесь.";
+            showStatusPage(title, detail, { mode: voiceStarting ? "loading" : "error", errorText: text });
         });
 
         if (userSettings.voiceBypassEnabled) {
             await showStatusPage(
                 "Запуск обхода Would Discord...",
-                `Поднимаю движок голоса и TCP (${VOICE_ENGINE_NAME}), затем автоматически открою Discord.`
+                `Поднимаю движок голоса и TCP (${VOICE_ENGINE_NAME}), затем автоматически открою Discord.`,
+                { mode: "loading" }
             );
         } else {
-            mainWindow.loadURL("https://discord.com/app").catch(() => {});
+            // Paint an instant loading card so Linux/Windows never shows a blank dark screen while Discord connects
+            await showStatusPage(
+                "Подключение к Discord...",
+                "Запускаем встроенный DoH + TLS-Split прокси. Если загрузка затянется — здесь появятся кнопки обхода и диагностики.",
+                { mode: "loading" }
+            );
+            setTimeout(() => startDiscordLoadWithWatchdog(), 120);
         }
     }
 }
@@ -701,7 +951,7 @@ async function enableVoiceBypass(strategyId) {
         await applySessionProxy(Boolean(voiceEngine.managesTcp));
         saveUserSettings({ voiceBypassEnabled: true, zapretStrategy: chosenStrategy });
         if (mainWindow && !mainWindow.isDestroyed() && !isTrustedDiscordUrl(mainWindow.webContents.getURL())) {
-            mainWindow.loadURL("https://discord.com/app").catch(() => {});
+            startDiscordLoadWithWatchdog();
         }
         return getVoiceStatus();
     } catch (err) {
@@ -1207,7 +1457,69 @@ handleTrusted("would:open-external", (_ev, rawUrl) => {
     return false;
 });
 
-const isSmokeTestMode = process.argv.includes("--smoke-test");
+// Safe recovery IPC channels (strictly restricted to local fallback.html only)
+handleRecovery("would:recovery-state", async () => buildRecoveryStatePayload());
+handleRecovery("would:recovery-retry", () => {
+    startDiscordLoadWithWatchdog();
+    return { ok: true };
+});
+handleRecovery("would:recovery-set-doh", (_ev, provider) => {
+    const clean = setDohProvider(String(provider || "cloudflare"));
+    saveUserSettings({ dohProvider: clean });
+    return { ok: true, dohProvider: clean };
+});
+handleRecovery("would:recovery-set-tls-mode", (_ev, mode) => {
+    const cleanMode = mode === "multi_record" ? "multi_record" : "sni_record";
+    proxyServer?.setTlsSplitMode?.(cleanMode);
+    saveUserSettings({ tlsSplitMode: cleanMode });
+    return { ok: true, tlsSplitMode: cleanMode };
+});
+handleRecovery("would:recovery-enable-voice", async () => enableVoiceBypass());
+handleRecovery("would:recovery-disable-voice", async () => disableVoiceBypass());
+handleRecovery("would:recovery-probe", async () => {
+    const useProxy = Boolean(proxyServer?.port && proxyServer?.isTlsSplitEnabled?.());
+    return probeDiscordConnectivity({
+        proxyPort: useProxy ? proxyServer.port : null,
+        timeoutMs: 4500
+    });
+});
+handleRecovery("would:recovery-diagnostics", async () => {
+    const settings = loadUserSettings();
+    const linuxDiag = process.platform === "linux" ? await getLinuxDiagnostics().catch(() => null) : null;
+    const payload = {
+        app: "Would Discord",
+        version: APP_VERSION_DESKTOP,
+        platform: process.platform,
+        arch: process.arch,
+        electron: process.versions.electron,
+        chrome: process.versions.chrome,
+        engine: VOICE_ENGINE_NAME,
+        dohProvider: getDohProvider(),
+        tlsSplitMode: proxyServer?.getTlsSplitMode?.() || settings.tlsSplitMode || "sni_record",
+        disableGpu: disableGpuBoot || Boolean(settings.disableGpu),
+        lastLoadError: lastLoadErrorText || null,
+        lastVoiceError: lastVoiceError || null,
+        desktopLogPath: DESKTOP_LOG_FILE,
+        recentLogs: recentDesktopLogs.slice(-15),
+        ...(linuxDiag ? { linux: linuxDiag } : {})
+    };
+    return JSON.stringify(payload, null, 2);
+});
+handleRecovery("would:recovery-toggle-gpu", () => {
+    const next = !(disableGpuBoot || Boolean(loadUserSettings().disableGpu));
+    saveUserSettings({ disableGpu: next });
+    const relaunchArgs = process.argv.slice(1).filter((a) => a !== "--wd-disable-gpu" && a !== "--wd-gpu-relaunch");
+    if (next) relaunchArgs.push("--wd-disable-gpu");
+    app.relaunch({ args: relaunchArgs });
+    app.exit(0);
+    return { ok: true, disableGpu: next };
+});
+handleRecovery("would:recovery-open-devtools", () => {
+    mainWindow?.webContents.openDevTools({ mode: "detach" });
+    return true;
+});
+
+const isSmokeTestMode = process.argv.includes("--smoke-test") || process.argv.includes("--smoke-test-fallback");
 if (isSmokeTestMode) {
     app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "wd-smoke-")));
 }
@@ -1227,6 +1539,25 @@ if (!hasSingleInstanceLock) {
         wc.on("will-attach-webview", (e) => e.preventDefault());
     });
 
+    app.on("child-process-gone", (_ev, details) => {
+        if (details?.type === "GPU" && details.reason !== "clean-exit") {
+            gpuCrashCount += 1;
+            appendDesktopLog(`GPU process gone: reason=${details.reason} exit=${details.exitCode} count=${gpuCrashCount}`);
+            if (
+                process.platform === "linux" &&
+                gpuCrashCount >= 2 &&
+                !disableGpuBoot &&
+                !process.argv.includes("--wd-gpu-relaunch") &&
+                !isSmokeTestMode
+            ) {
+                saveUserSettings({ disableGpu: true });
+                appendDesktopLog("Auto-relaunching with --wd-disable-gpu after repeated Linux GPU crashes.");
+                app.relaunch({ args: [...process.argv.slice(1), "--wd-gpu-relaunch", "--wd-disable-gpu"] });
+                app.exit(0);
+            }
+        }
+    });
+
     app.whenReady().then(async () => {
         ensureInstallMeta();
         const settings = loadUserSettings();
@@ -1235,10 +1566,16 @@ if (!hasSingleInstanceLock) {
         if (settings.voiceBypassEnabled && !isSmokeTestMode) {
             enableVoiceBypass(settings.zapretStrategy)
                 .catch((err) => {
-                    console.error("[Would Discord] Voice bypass failed on boot:", err?.message || err);
+                    const errMsg = err?.message || String(err);
+                    console.error("[Would Discord] Voice bypass failed on boot:", errMsg);
+                    appendDesktopLog(`Voice bypass failed on boot: ${errMsg}`);
                     proxyServer?.setTlsSplitEnabled(true);
                     if (mainWindow && !mainWindow.isDestroyed() && !isTrustedDiscordUrl(mainWindow.webContents.getURL())) {
-                        mainWindow.loadURL("https://discord.com/app").catch(() => {});
+                        showStatusPage(
+                            `Не удалось запустить ${VOICE_ENGINE_NAME}`,
+                            "Можно открыть Discord через встроенный DoH + TLS-Split или попробовать запустить системный обход снова.",
+                            { mode: "error", errorText: errMsg }
+                        );
                     }
                 });
         }
@@ -1253,10 +1590,7 @@ if (!hasSingleInstanceLock) {
     const gracefulShutdown = async () => {
         if (appClosing) return;
         appClosing = true;
-        if (retryLoadTimer) {
-            clearTimeout(retryLoadTimer);
-            retryLoadTimer = null;
-        }
+        clearLoadTimers();
         if (voiceEngine) {
             await voiceEngine.stop().catch(() => {});
             voiceEngine = null;

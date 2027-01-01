@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer } = require("electron");
  * voice UDP bypass controls, badge registry, and local Owner Panel authentication.
  */
 contextBridge.exposeInMainWorld("WouldDiscord", {
-    version: "0.7.14",
+    version: "0.7.18",
     platform: "desktop",
     getMods: () => ipcRenderer.invoke("would:get-mods"),
     getProxyPort: () => ipcRenderer.invoke("would:get-proxy-port"),
@@ -42,3 +42,26 @@ contextBridge.exposeInMainWorld("WouldDiscord", {
 window.addEventListener("DOMContentLoaded", () => {
     document.documentElement.dataset.wouldDiscord = "1";
 });
+
+// Safe minimal recovery bridge exposed ONLY on the local file:// fallback page.
+// The main process strictly enforces exact FALLBACK_HTML_PATH match on every channel.
+if (typeof location !== "undefined" && location.protocol === "file:") {
+    contextBridge.exposeInMainWorld("WouldRecovery", {
+        getState: () => ipcRenderer.invoke("would:recovery-state"),
+        retryLoad: () => ipcRenderer.invoke("would:recovery-retry"),
+        setDohProvider: (provider) => ipcRenderer.invoke("would:recovery-set-doh", provider),
+        setTlsSplitMode: (mode) => ipcRenderer.invoke("would:recovery-set-tls-mode", mode),
+        enableVoice: () => ipcRenderer.invoke("would:recovery-enable-voice"),
+        disableVoice: () => ipcRenderer.invoke("would:recovery-disable-voice"),
+        probeNetwork: () => ipcRenderer.invoke("would:recovery-probe"),
+        getDiagnosticsText: () => ipcRenderer.invoke("would:recovery-diagnostics"),
+        toggleGpuAndRestart: () => ipcRenderer.invoke("would:recovery-toggle-gpu"),
+        openDevTools: () => ipcRenderer.invoke("would:recovery-open-devtools"),
+        onUpdate: (cb) => {
+            if (typeof cb !== "function") return () => {};
+            const handler = (_ev, data) => cb(data);
+            ipcRenderer.on("would:recovery-update", handler);
+            return () => ipcRenderer.removeListener("would:recovery-update", handler);
+        }
+    });
+}

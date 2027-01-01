@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>Would Discord</title>
+<style>
+  :root {
+    --bg: #141218;
+    --surface: #1d1920;
+    --surface-2: #27212c;
+    --border: rgba(255, 255, 255, 0.1);
+    --text: #f5ecee;
+    --muted: #b8a9ac;
+    --accent: #f23044;
+    --accent-2: #c81d33;
+    --ok: #8dd1b0;
+    --warn: #f4c974;
+    --fail: #ff7b89;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: radial-gradient(circle at 15% 10%, rgba(242, 48, 68, 0.14), transparent 45%), var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  }
+  .card {
+    width: 100%;
+    max-width: 560px;
+    background: var(--surface);
+    border: 1px solid rgba(242, 48, 68, 0.28);
+    border-radius: 20px;
+    padding: 26px 28px;
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.5);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .logo {
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: grid;
+    place-items: center;
+    font-size: 20px;
+    font-weight: 800;
+    color: #fff;
+    flex-shrink: 0;
+  }
+  .spin {
+    width: 22px;
+    height: 22px;
+    border: 3px solid rgba(242, 48, 68, 0.24);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: sp 0.85s linear infinite;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+  .sub { margin: 3px 0 0; font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .error-box {
+    display: none;
+    background: rgba(255, 123, 137, 0.08);
+    border: 1px solid rgba(255, 123, 137, 0.3);
+    border-radius: 12px;
+    padding: 10px 13px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--fail);
+    word-break: break-word;
+  }
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  select {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+    outline: none;
+  }
+  .probe-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .probe-pill {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .probe-val { font-weight: 700; color: var(--muted); }
+  .probe-val.ok { color: var(--ok); }
+  .probe-val.fail { color: var(--fail); }
+  .btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  button {
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    transition: border-color 0.14s ease, filter 0.14s ease;
+  }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: 0.55; cursor: wait; }
+  .btn-pri {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    border: none;
+    color: #fff;
+  }
+  .btn-pri:hover { filter: brightness(1.06); }
+  .btn-sm { padding: 7px 11px; font-size: 12px; }
+  .hint {
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.45;
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+  }
+  .log-line {
+    font-family: "JetBrains Mono", Consolas, monospace;
+    font-size: 11px;
+    color: var(--warn);
+    min-height: 14px;
+  }
+  @media (max-width: 520px) {
+    .controls, .probe-row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <div class="logo">W</div>
+      <div style="min-width:0">
+        <h1 id="title">Подключение к Discord...</h1>
+        <p id="detail" class="sub">Запускаем встроенный DoH + TLS-Split прокси. Обычно это занимает пару секунд.</p>
+      </div>
+      <div id="spinner" class="spin"></div>
+    </div>
+
+    <div id="errorBox" class="error-box"></div>
+
+    <div class="probe-row">
+      <div class="probe-pill"><span>API</span><span id="p-api" class="probe-val">—</span></div>
+      <div class="probe-pill"><span>Gateway (чат)</span><span id="p-gateway" class="probe-val">—</span></div>
+      <div class="probe-pill"><span>CDN (медиа)</span><span id="p-cdn" class="probe-val">—</span></div>
+    </div>
+
+    <div class="controls">
+      <label>
+        DNS-over-HTTPS (DoH)
+        <select id="dohSel">
+          <option value="cloudflare">Cloudflare (1.1.1.1)</option>
+          <option value="google">Google (8.8.8.8)</option>
+          <option value="quad9">Quad9 (9.9.9.9)</option>
+          <option value="off">Системный DNS</option>
+        </select>
+      </label>
+      <label>
+        Фрагментация TLS (чат)
+        <select id="tlsSel">
+          <option value="sni_record">SNI Record Split (быстрый)</option>
+          <option value="multi_record">Multi-Record (~96 байт)</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="btns">
+      <button id="retryBtn" class="btn-pri">Открыть Discord</button>
+      <button id="voiceBtn">Включить обход голоса + TCP</button>
+      <button id="probeBtn">Проверить связь</button>
+      <button id="copyDiagBtn" class="btn-sm">Копировать диагностику</button>
+      <button id="gpuBtn" class="btn-sm">Безопасный режим GPU</button>
+      <button id="devToolsBtn" class="btn-sm">DevTools</button>
+    </div>
+
+    <div id="actionMsg" class="log-line"></div>
+    <div id="metaHint" class="hint">Would Discord · если страница не загружается, попробуй «Multi-Record», смени DoH или включи системный обход голоса + TCP.</div>
+  </div>
+
+<script>
+  const rec = window.WouldRecovery;
+  const titleEl = document.getElementById("title");
+  const detailEl = document.getElementById("detail");
+  const spinnerEl = document.getElementById("spinner");
+  const errorBoxEl = document.getElementById("errorBox");
+  const dohSel = document.getElementById("dohSel");
+  const tlsSel = document.getElementById("tlsSel");
+  const voiceBtn = document.getElementById("voiceBtn");
+  const gpuBtn = document.getElementById("gpuBtn");
+  const actionMsg = document.getElementById("actionMsg");
+  const metaHint = document.getElementById("metaHint");
+
+  let lastState = null;
+
+  function setMsg(text, isErr) {
+    actionMsg.style.color = isErr ? "var(--fail)" : "var(--warn)";
+    actionMsg.textContent = text || "";
+  }
+
+  function renderState(st) {
+    if (!st) return;
+    lastState = st;
+    if (st.title) titleEl.textContent = st.title;
+    if (st.detail) detailEl.textContent = st.detail;
+    spinnerEl.style.display = st.mode === "loading" ? "block" : "none";
+    if (st.errorText) {
+      errorBoxEl.style.display = "block";
+      errorBoxEl.textContent = st.errorText;
+    } else {
+      errorBoxEl.style.display = "none";
+    }
+    dohSel.value = st.dohProvider || "cloudflare";
+    tlsSel.value = st.tlsSplitMode === "multi_record" ? "multi_record" : "sni_record";
+    const engine = st.engineName || "winws2";
+    voiceBtn.textContent = st.voiceActive
+      ? `Выключить ${engine}`
+      : `Включить ${engine} (голос + TCP)`;
+    gpuBtn.textContent = st.disableGpu
+      ? "Включить GPU обратно (перезапуск)"
+      : "Безопасный режим GPU (перезапуск)";
+    metaHint.textContent = `Would Discord v${st.version || "?"} · ${st.platformOs || "?"} · движок ${engine} · прокси порт ${st.proxyPort || "direct"} · GPU ${st.disableGpu ? "off" : "on"}`;
+  }
+
+  async function syncState() {
+    if (!rec) return;
+    try {
+      const st = await rec.getState();
+      renderState(st);
+    } catch (e) {
+      setMsg("Ошибка состояния: " + (e && e.message ? e.message : String(e)), true);
+    }
+  }
+
+  if (rec && typeof rec.onUpdate === "function") {
+    rec.onUpdate((st) => renderState(st));
+  }
+
+  dohSel.addEventListener("change", async () => {
+    if (!rec) return;
+    try {
+      await rec.setDohProvider(dohSel.value);
+      setMsg(`DoH переключён на ${dohSel.value}. Нажми «Открыть Discord».`);
+    } catch (e) {
+      setMsg(e.message || String(e), true);
+    }
+  });
+
+  tlsSel.addEventListener("change", async () => {
+    if (!rec) return;
+    try {
+      await rec.setTlsSplitMode(tlsSel.value);
+      setMsg(`TLS-Split переключён на ${tlsSel.value}. Нажми «Открыть Discord».`);
+    } catch (e) {
+      setMsg(e.message || String(e), true);
+    }
+  });
+
+  document.getElementById("retryBtn").addEventListener("click", async () => {
+    if (!rec) return;
+    setMsg("Подключение...");
+    spinnerEl.style.display = "block";
+    await rec.retryLoad();
+  });
+
+  voiceBtn.addEventListener("click", async () => {
+    if (!rec) return;
+    voiceBtn.disabled = true;
+    try {
+      if (lastState && lastState.voiceActive) {
+        setMsg("Выключаю системный обход...");
+        await rec.disableVoice();
+        setMsg("Системный обход выключен.");
+      } else {
+        setMsg(`Запуск ${(lastState && lastState.engineName) || "движка"}... (подтверди окно пароля/UAC)`);
+        await rec.enableVoice();
+        setMsg("Системный обход запущен — открываю Discord...");
+      }
+      await syncState();
+    } catch (e) {
+      setMsg("Ошибка: " + (e && e.message ? e.message : String(e)), true);
+    } finally {
+      voiceBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("probeBtn").addEventListener("click", async (ev) => {
+    if (!rec) return;
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    setMsg("Проверяю связь с серверами Discord...");
+    try {
+      const report = await rec.probeNetwork();
+      for (const r of report.results || []) {
+        const el = document.getElementById("p-" + r.id);
+        if (!el) continue;
+        el.textContent = r.ok ? `${r.latencyMs} мс` : (r.error ? "Ошибка" : "Блок");
+        el.className = "probe-val " + (r.ok ? "ok" : "fail");
+      }
+      setMsg(report.allOk ? "Связь есть! Нажми «Открыть Discord»." : "Часть серверов недоступна — попробуй Multi-Record или системный обход.");
+    } catch (e) {
+      setMsg("Ошибка диагностики: " + (e && e.message ? e.message : String(e)), true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("copyDiagBtn").addEventListener("click", async (ev) => {
+    if (!rec) return;
+    const btn = ev.currentTarget;
+    const orig = btn.textContent;
+    try {
+      const txt = await rec.getDiagnosticsText();
+      try {
+        await navigator.clipboard.writeText(txt);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      btn.textContent = "Скопировано!";
+      setTimeout(() => { btn.textContent = orig; }, 1600);
+    } catch (e) {
+      setMsg(e.message || String(e), true);
+    }
+  });
+
+  gpuBtn.addEventListener("click", async () => {
+    if (!rec) return;
+    setMsg("Перезапускаю с новым режимом GPU...");
+    await rec.toggleGpuAndRestart();
+  });
+
+  document.getElementById("devToolsBtn").addEventListener("click", () => {
+    if (rec) rec.openDevTools();
+  });
+
+  syncState();
+</script>
+</body>
+</html>
