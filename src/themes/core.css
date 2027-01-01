@@ -138,15 +138,60 @@ html[data-wd-no-anim="1"] *::after {
 }
 
 /* Компактный режим чата (больше сообщений на экране) */
-html[data-wd-compact="1"] [class*="message_"][class*="cozyMessage_"] {
+html[data-wd-compact="1"] [class*="message_"][class*="cozyMessage_"],
+html[data-wd-density="compact"] [class*="message_"][class*="cozyMessage_"] {
   padding-top: 2px !important;
   padding-bottom: 2px !important;
   min-height: 1.5rem !important;
 }
-html[data-wd-compact="1"] [class*="message_"][class*="groupStart_"] {
+html[data-wd-compact="1"] [class*="message_"][class*="groupStart_"],
+html[data-wd-density="compact"] [class*="message_"][class*="groupStart_"] {
   margin-top: 6px !important;
 }
-html[data-wd-compact="1"] [class*="channel_"] [class*="link_"] {
+html[data-wd-compact="1"] [class*="channel_"] [class*="link_"],
+html[data-wd-density="compact"] [class*="channel_"] [class*="link_"] {
   padding-top: 4px !important;
   padding-bottom: 4px !important;
+}
+
+/* Просторный режим чата (cozy+) */
+html[data-wd-density="cozy"] [class*="message_"][class*="cozyMessage_"] {
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+}
+html[data-wd-density="cozy"] [class*="message_"][class*="groupStart_"] {
+  margin-top: 18px !important;
+}
+
+/* Пользовательское скругление углов (0–24px) */
+html[data-wd-radius="1"] [class*="channelTextArea_"],
+html[data-wd-radius="1"] [class*="popout_"],
+html[data-wd-radius="1"] [class*="menu_"],
+html[data-wd-radius="1"] [class*="tooltip_"],
+html[data-wd-radius="1"] [class*="modal_"][role="dialog"],
+html[data-wd-radius="1"] [class*="containerDefault_"] [class*="wrapper_"],
+html[data-wd-radius="1"] [class*="channel_"] [class*="interactive_"],
+html[data-wd-radius="1"] .wd-ms-modal,
+html[data-wd-radius="1"] .wd-ms-sec {
+  border-radius: var(--wd-user-radius, 12px) !important;
+}
+
+/* Убрать лишний шум: баннеры Nitro / Shop / Quest и кнопки подарков */
+html[data-wd-hide-nitro="1"] [class*="channelTextArea_"] button[aria-label*="подар" i],
+html[data-wd-hide-nitro="1"] [class*="channelTextArea_"] button[aria-label*="Gift" i],
+html[data-wd-hide-nitro="1"] a[href="/store"],
+html[data-wd-hide-nitro="1"] a[href="/shop"],
+html[data-wd-hide-nitro="1"] a[href="/quest-home"],
+html[data-wd-hide-nitro="1"] [class*="premiumPromo_"],
+html[data-wd-hide-nitro="1"] [class*="upsellContainer_"] {
+  display: none !important;
+}
+
+/* Аккуратные тонкие скроллбары */
+html[data-wd-thin-scroll="1"] ::-webkit-scrollbar {
+  width: 6px !important;
+  height: 6px !important;
+}
+html[data-wd-thin-scroll="1"] ::-webkit-scrollbar-thumb {
+  border: 1px solid transparent !important;
 }

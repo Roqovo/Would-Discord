@@ -37,10 +37,14 @@
     noBlur: false,
     noAnim: false,
     compactMode: false,
+    chatDensity: 'normal', // compact | normal | cozy
+    borderRadius: null, // null = из темы, или 0..24 px
+    hideNitro: false,
+    thinScrollbars: false,
     fontScale: 100,
     blurStrength: 22,
     customCss: '',
-    theme: 'material3', // core + material3 | liquidGlass | fluent | viceCity | amoled
+    theme: 'material3', // core + material3 | liquidGlass | fluent | viceCity | amoled | catppuccinMocha | nord
     accentColor: '', // '' = из темы, или '#f23044' и т.д.
     badgeDefs: [
       { id: 'supporter',    icon: '💎', title: 'Поддержавший', description: 'Поддержал проект (от 200 ₽ или 250 ⭐ Telegram Stars). Эксклюзивный значок профиля и градиент на ник.' },
@@ -817,8 +821,27 @@
     else delete root.dataset.wdNoBlur;
     if (config.noAnim) root.dataset.wdNoAnim = '1';
     else delete root.dataset.wdNoAnim;
-    if (config.compactMode) root.dataset.wdCompact = '1';
+    var density = config.chatDensity === 'compact' || config.chatDensity === 'cozy'
+      ? config.chatDensity
+      : (config.compactMode ? 'compact' : 'normal');
+    if (density === 'compact') root.dataset.wdCompact = '1';
     else delete root.dataset.wdCompact;
+    if (density === 'normal') delete root.dataset.wdDensity;
+    else root.dataset.wdDensity = density;
+    if (config.hideNitro) root.dataset.wdHideNitro = '1';
+    else delete root.dataset.wdHideNitro;
+    if (config.thinScrollbars) root.dataset.wdThinScroll = '1';
+    else delete root.dataset.wdThinScroll;
+    var radVal = config.borderRadius === null || config.borderRadius === undefined || config.borderRadius === ''
+      ? NaN
+      : Number(config.borderRadius);
+    if (Number.isFinite(radVal) && radVal >= 0 && radVal <= 24) {
+      root.dataset.wdRadius = '1';
+      root.style.setProperty('--wd-user-radius', Math.round(radVal) + 'px');
+    } else {
+      delete root.dataset.wdRadius;
+      root.style.removeProperty('--wd-user-radius');
+    }
     var fsVal = Number(config.fontScale);
     if (Number.isFinite(fsVal) && fsVal >= 85 && fsVal <= 120 && fsVal !== 100) {
       root.style.fontSize = Math.round(fsVal) + '%';
@@ -905,8 +928,13 @@
       delete document.documentElement.dataset.wdNoBlur;
       delete document.documentElement.dataset.wdNoAnim;
       delete document.documentElement.dataset.wdCompact;
+      delete document.documentElement.dataset.wdDensity;
+      delete document.documentElement.dataset.wdHideNitro;
+      delete document.documentElement.dataset.wdThinScroll;
+      delete document.documentElement.dataset.wdRadius;
       document.documentElement.style.removeProperty('font-size');
       document.documentElement.style.removeProperty('--wd-blur');
+      document.documentElement.style.removeProperty('--wd-user-radius');
     }
   }
 

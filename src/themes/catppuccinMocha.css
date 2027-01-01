@@ -1,0 +1,53 @@
+/* Catppuccin Mocha — мягкая тёплая ночная палитра (под Windows, Hyprland/Sway/KDE/GNOME и Android). */
+html[data-wd-theme="catppuccinMocha"]:root {
+  --wd-accent: #cba6f7;
+  --wd-accent-2: #f5c2e7;
+  --wd-on-accent: #11111b;
+  --wd-surface-0: #11111b;
+  --wd-surface-1: #181825;
+  --wd-surface-2: #1e1e2e;
+  --wd-surface-3: #313244;
+  --wd-text: #cdd6f4;
+  --wd-text-muted: #a6adc8;
+  --wd-border: rgba(205, 214, 244, .10);
+  --wd-radius-sm: 8px;
+  --wd-radius-md: 12px;
+  --wd-radius-lg: 18px;
+}
+html[data-wd-theme="catppuccinMocha"] body,
+html[data-wd-theme="catppuccinMocha"] #app-mount {
+  background: #1e1e2e !important;
+}
+html[data-wd-theme="catppuccinMocha"] [class*="channelTextArea_"] {
+  background: #252637;
+  border: 1px solid var(--wd-border);
+}
+html[data-wd-theme="catppuccinMocha"] [class*="channelTextArea_"]:focus-within {
+  border-color: color-mix(in srgb, var(--wd-accent) 70%, transparent);
+}
+html[data-wd-theme="catppuccinMocha"] [class*="modeSelected_"] {
+  background: color-mix(in srgb, var(--wd-accent) 20%, transparent) !important;
+  box-shadow: inset 3px 0 0 var(--wd-accent);
+}
+html[data-wd-theme="catppuccinMocha"] [class*="lookFilled_"][class*="colorBrand_"] {
+  background: var(--wd-accent);
+  color: var(--wd-on-accent);
+}
+html[data-wd-theme="catppuccinMocha"] [class*="popout_"],
+html[data-wd-theme="catppuccinMocha"] [class*="menu_"],
+html[data-wd-theme="catppuccinMocha"] [class*="modal_"][role="dialog"] {
+  background: #181825;
+  border: 1px solid var(--wd-border);
+  box-shadow: 0 12px 32px rgba(17, 17, 27, .65);
+}
+html[data-wd-theme="catppuccinMocha"] [class*="messageContent_"] a,
+html[data-wd-theme="catppuccinMocha"] [class*="markup_"] a {
+  color: #89b4fa;
+}
+html[data-wd-theme="catppuccinMocha"] .wd-ms-modal {
+  background: #181825;
+  border-color: rgba(205, 214, 244, .14);
+}
+html[data-wd-theme="catppuccinMocha"] .wd-ms-modal .wd-ms-tabs {
+  background: #181825;
+}

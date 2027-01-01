@@ -492,6 +492,25 @@ async function testProfileStyle() {
     assert.equal(docEl.style.getPropertyValue("--wd-blur"), "12px", "blurStrength must set --wd-blur");
     assert.equal(docEl.style.getPropertyValue("--wd-accent"), "#f23044");
 
+    ps.setConfig({
+        theme: "catppuccinMocha",
+        borderRadius: 16,
+        chatDensity: "cozy",
+        compactMode: false,
+        hideNitro: true,
+        thinScrollbars: true
+    });
+    assert.equal(docEl.dataset.wdTheme, "catppuccinMocha", "catppuccinMocha theme must apply");
+    assert.equal(docEl.dataset.wdRadius, "1", "borderRadius must set data-wd-radius=1");
+    assert.equal(docEl.style.getPropertyValue("--wd-user-radius"), "16px", "borderRadius must set --wd-user-radius");
+    assert.equal(docEl.dataset.wdDensity, "cozy", "chatDensity=cozy must set data-wd-density=cozy");
+    assert.equal(docEl.dataset.wdCompact, undefined, "chatDensity=cozy must clear data-wd-compact");
+    assert.equal(docEl.dataset.wdHideNitro, "1", "hideNitro must set data-wd-hide-nitro=1");
+    assert.equal(docEl.dataset.wdThinScroll, "1", "thinScrollbars must set data-wd-thin-scroll=1");
+
+    ps.setTheme("nord");
+    assert.equal(docEl.dataset.wdTheme, "nord", "nord theme must apply");
+
     ps.resetConfig();
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(resetCalled, true, "resetConfig must call resetProfileStyle IPC");

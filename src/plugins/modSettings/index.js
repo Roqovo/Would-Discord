@@ -11,11 +11,36 @@
 
   var THEMES = [
     { id: 'material3', label: 'Material 3 Expressive' },
+    { id: 'catppuccinMocha', label: 'Catppuccin Mocha' },
+    { id: 'nord', label: 'Nord' },
     { id: 'liquidGlass', label: 'Liquid Glass' },
     { id: 'fluent', label: 'Windows 11 Fluent' },
     { id: 'viceCity', label: 'Vice City' },
     { id: 'amoled', label: 'AMOLED Obsidian' },
     { id: 'off', label: 'Стандартная Discord' }
+  ];
+
+  var THEME_BUNDLES = [
+    {
+      id: 'hyprland_night',
+      label: 'Hyprland Night',
+      patch: { theme: 'catppuccinMocha', accentColor: '#cba6f7', borderRadius: 12, blurStrength: 18, noBlur: false, noAnim: false, chatDensity: 'compact', compactMode: true, hideNitro: true, thinScrollbars: true }
+    },
+    {
+      id: 'pure_amoled',
+      label: 'Pure AMOLED',
+      patch: { theme: 'amoled', accentColor: '#f23044', borderRadius: 8, blurStrength: 0, noBlur: true, noAnim: false, chatDensity: 'compact', compactMode: true, hideNitro: true, thinScrollbars: true }
+    },
+    {
+      id: 'cyber_glass',
+      label: 'Cyber Glass',
+      patch: { theme: 'liquidGlass', accentColor: '#19e3ff', borderRadius: 18, blurStrength: 24, noBlur: false, noAnim: false, chatDensity: 'normal', compactMode: false, hideNitro: false, thinScrollbars: true }
+    },
+    {
+      id: 'minimal_work',
+      label: 'Minimal Work',
+      patch: { theme: 'nord', accentColor: '#88c0d0', borderRadius: 6, blurStrength: 0, noBlur: true, noAnim: true, chatDensity: 'cozy', compactMode: false, hideNitro: true, thinScrollbars: true }
+    }
   ];
 
   var SHAPES = [
@@ -480,9 +505,21 @@
       voiceSecHtml +
       '<div class="wd-ms-sec" data-wd-sec="theme">' +
         '<h3>Оформление и иконка</h3>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">' +
+          THEME_BUNDLES.map(function (b) {
+            return '<button type="button" class="wd-ms-pill" data-wd-bundle="' + escHtml(b.id) + '">' + escHtml(b.label) + '</button>';
+          }).join('') +
+        '</div>' +
         '<div class="wd-ms-row"><span>Тема интерфейса</span><select id="wdThemeSel">' + themeOptions + '</select></div>' +
         '<div class="wd-ms-row"><span>Акцентный цвет</span><div class="wd-swatches">' + accentSwatchesHtml + '<input id="wdAccentColor" type="color" value="' + escHtml(curAccent || '#f23044') + '" title="Свой цвет"></div></div>' +
-        '<div class="wd-ms-row"><span>Компактный чат (больше сообщений)</span><input id="wdCompactMode" type="checkbox"' + (cfg.compactMode ? ' checked' : '') + '></div>' +
+        '<div class="wd-ms-row"><span>Плотность чата</span><select id="wdChatDensity">' +
+          '<option value="compact"' + ((cfg.chatDensity === 'compact' || (!cfg.chatDensity && cfg.compactMode)) ? ' selected' : '') + '>Компактный</option>' +
+          '<option value="normal"' + ((cfg.chatDensity === 'normal' || (!cfg.chatDensity && !cfg.compactMode)) ? ' selected' : '') + '>Обычный</option>' +
+          '<option value="cozy"' + (cfg.chatDensity === 'cozy' ? ' selected' : '') + '>Просторный (cozy+)</option>' +
+        '</select></div>' +
+        '<div class="wd-ms-row"><span>Скругление углов (<strong id="wdRadiusVal">' + escHtml(cfg.borderRadius === null || cfg.borderRadius === undefined ? 'тема' : Math.round(Number(cfg.borderRadius)) + 'px') + '</strong>)</span><input id="wdBorderRadius" type="range" min="0" max="24" step="2" value="' + escHtml(cfg.borderRadius === null || cfg.borderRadius === undefined ? 12 : Math.min(24, Math.max(0, Math.round(Number(cfg.borderRadius))))) + '" style="width:140px;accent-color:var(--wd-user-accent,#f23044)"></div>' +
+        '<div class="wd-ms-row"><span>Убрать шум (баннеры Nitro / Shop / подарки)</span><input id="wdHideNitro" type="checkbox"' + (cfg.hideNitro ? ' checked' : '') + '></div>' +
+        '<div class="wd-ms-row"><span>Тонкие скроллбары (6px)</span><input id="wdThinScrollbars" type="checkbox"' + (cfg.thinScrollbars ? ' checked' : '') + '></div>' +
         '<div class="wd-ms-row"><span>Режим экономии GPU (убрать размытие)</span><input id="wdNoBlur" type="checkbox"' + (cfg.noBlur ? ' checked' : '') + '></div>' +
         '<div class="wd-ms-row"><span>Меньше анимаций (макс. плавность)</span><input id="wdNoAnim" type="checkbox"' + (cfg.noAnim ? ' checked' : '') + '></div>' +
         '<div class="wd-ms-row"><span>Масштаб шрифта (<strong id="wdFontScaleVal">' + escHtml(Number.isFinite(Number(cfg.fontScale)) ? Math.round(Number(cfg.fontScale)) : 100) + '%</strong>)</span><input id="wdFontScale" type="range" min="85" max="120" step="5" value="' + escHtml(Number.isFinite(Number(cfg.fontScale)) ? Math.round(Number(cfg.fontScale)) : 100) + '" style="width:140px;accent-color:var(--wd-user-accent,#f23044)"></div>' +
@@ -492,8 +529,10 @@
           '<textarea id="wdCustomCss" class="wd-plugin-area" style="min-height:58px" placeholder="/* Например: [class*=&quot;channelTextArea_&quot;] { opacity: .95; } */">' + escHtml(cfg.customCss || '') + '</textarea>' +
         '</div>' +
         '<div class="wd-ms-row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">' +
-          '<button id="wdCfgExportBtn" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Экспорт стиля JSON</button>' +
-          '<label class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" style="cursor:pointer">Импорт стиля<input id="wdCfgImportFile" type="file" accept=".json" style="display:none"></label>' +
+          '<button id="wdCfgExportBtn" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Экспорт JSON</button>' +
+          '<button id="wdCfgCopyBtn" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Копир. стиль</button>' +
+          '<label class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" style="cursor:pointer">Импорт файла<input id="wdCfgImportFile" type="file" accept=".json" style="display:none"></label>' +
+          '<button id="wdCfgResetVisualBtn" type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm">Сброс визуала</button>' +
           '<span id="wdCfgMsg" style="font-size:11px;color:#8dd1b0"></span>' +
         '</div>' +
         appIconsHtml +
@@ -576,8 +615,20 @@
       updated.showRegDate = box.querySelector('#wdRegDate').checked;
       var showIdEl = box.querySelector('#wdShowUserId');
       if (showIdEl) updated.showUserId = showIdEl.checked;
-      var compactEl = box.querySelector('#wdCompactMode');
-      if (compactEl) updated.compactMode = compactEl.checked;
+      var densityEl = box.querySelector('#wdChatDensity');
+      if (densityEl) {
+        var dVal = ['compact', 'normal', 'cozy'].indexOf(densityEl.value) !== -1 ? densityEl.value : 'normal';
+        updated.chatDensity = dVal;
+        updated.compactMode = dVal === 'compact';
+      }
+      var hideNitroEl = box.querySelector('#wdHideNitro');
+      if (hideNitroEl) updated.hideNitro = hideNitroEl.checked;
+      var thinScrollEl = box.querySelector('#wdThinScrollbars');
+      if (thinScrollEl) updated.thinScrollbars = thinScrollEl.checked;
+      var radRangeEl = box.querySelector('#wdBorderRadius');
+      if (radRangeEl && radRangeEl.dataset.wdTouched === '1') {
+        updated.borderRadius = Math.min(24, Math.max(0, Math.round(Number(radRangeEl.value) || 0)));
+      }
       var noBlurEl = box.querySelector('#wdNoBlur');
       if (noBlurEl) updated.noBlur = noBlurEl.checked;
       var noAnimEl = box.querySelector('#wdNoAnim');
@@ -841,13 +892,91 @@
         }
       });
     }
+    var radiusRange = box.querySelector('#wdBorderRadius');
+    if (radiusRange) {
+      radiusRange.addEventListener('input', function () {
+        radiusRange.dataset.wdTouched = '1';
+        var lbl = box.querySelector('#wdRadiusVal');
+        if (lbl) lbl.textContent = radiusRange.value + 'px';
+        applyChanges();
+      });
+    }
+    box.querySelectorAll('[data-wd-bundle]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var id = btn.getAttribute('data-wd-bundle');
+        var found = THEME_BUNDLES.find(function (b) { return b.id === id; });
+        var p = getPS();
+        if (!found || !p) return;
+        p.setConfig(Object.assign({}, found.patch));
+        p.setTheme(found.patch.theme);
+        refreshView();
+      });
+    });
+    var cfgResetVisualBtn = box.querySelector('#wdCfgResetVisualBtn');
+    if (cfgResetVisualBtn) {
+      cfgResetVisualBtn.addEventListener('click', function () {
+        var p = getPS();
+        if (!p) return;
+        p.setConfig({
+          theme: 'material3',
+          accentColor: '',
+          noBlur: false,
+          noAnim: false,
+          compactMode: false,
+          chatDensity: 'normal',
+          borderRadius: null,
+          hideNitro: false,
+          thinScrollbars: false,
+          fontScale: 100,
+          blurStrength: 22,
+          customCss: ''
+        });
+        p.setTheme('material3');
+        refreshView();
+      });
+    }
+    function buildVisualExport(raw) {
+      raw = raw || {};
+      var out = {
+        theme: ['material3', 'catppuccinMocha', 'nord', 'liquidGlass', 'fluent', 'viceCity', 'amoled', 'off'].indexOf(raw.theme) !== -1 ? raw.theme : 'material3',
+        accentColor: typeof raw.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.accentColor) ? raw.accentColor.toLowerCase() : '',
+        chatDensity: ['compact', 'normal', 'cozy'].indexOf(raw.chatDensity) !== -1 ? raw.chatDensity : (raw.compactMode ? 'compact' : 'normal'),
+        compactMode: Boolean(raw.compactMode || raw.chatDensity === 'compact'),
+        borderRadius: Number.isFinite(Number(raw.borderRadius)) ? Math.min(24, Math.max(0, Math.round(Number(raw.borderRadius)))) : null,
+        hideNitro: Boolean(raw.hideNitro),
+        thinScrollbars: Boolean(raw.thinScrollbars),
+        noBlur: Boolean(raw.noBlur),
+        noAnim: Boolean(raw.noAnim),
+        fontScale: Number.isFinite(Number(raw.fontScale)) ? Math.min(120, Math.max(85, Math.round(Number(raw.fontScale)))) : 100,
+        blurStrength: Number.isFinite(Number(raw.blurStrength)) ? Math.min(32, Math.max(0, Math.round(Number(raw.blurStrength)))) : 22,
+        customCss: typeof raw.customCss === 'string' ? raw.customCss.slice(0, 32768) : ''
+      };
+      return out;
+    }
+    var cfgCopyBtn = box.querySelector('#wdCfgCopyBtn');
+    if (cfgCopyBtn) {
+      cfgCopyBtn.addEventListener('click', function () {
+        var p = getPS();
+        if (!p) return;
+        var msg = box.querySelector('#wdCfgMsg');
+        try {
+          var txt = JSON.stringify(buildVisualExport(p.getConfig()), null, 2);
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(txt);
+          }
+          if (msg) { msg.style.color = '#8dd1b0'; msg.textContent = 'Стиль скопирован!'; }
+        } catch (e) {
+          if (msg) { msg.style.color = '#ff8a95'; msg.textContent = 'Ошибка копирования'; }
+        }
+      });
+    }
     var cfgExportBtn = box.querySelector('#wdCfgExportBtn');
     if (cfgExportBtn) {
       cfgExportBtn.addEventListener('click', function () {
         var p = getPS();
         if (!p) return;
         try {
-          var dump = p.getConfig();
+          var dump = buildVisualExport(p.getConfig());
           var blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
           var url = URL.createObjectURL(blob);
           var link = document.createElement('a');
@@ -889,19 +1018,31 @@
             if (typeof parsed.noBlur === 'boolean') safePatch.noBlur = parsed.noBlur;
             if (typeof parsed.noAnim === 'boolean') safePatch.noAnim = parsed.noAnim;
             else if (typeof parsed.reduceMotion === 'boolean') safePatch.noAnim = parsed.reduceMotion;
-            if (typeof parsed.compactMode === 'boolean') safePatch.compactMode = parsed.compactMode;
-            else if (typeof parsed.messageDensity === 'string') safePatch.compactMode = parsed.messageDensity === 'compact';
+            if (typeof parsed.chatDensity === 'string' && ['compact', 'normal', 'cozy'].indexOf(parsed.chatDensity) !== -1) {
+              safePatch.chatDensity = parsed.chatDensity;
+              safePatch.compactMode = parsed.chatDensity === 'compact';
+            } else if (typeof parsed.compactMode === 'boolean') {
+              safePatch.compactMode = parsed.compactMode;
+              safePatch.chatDensity = parsed.compactMode ? 'compact' : 'normal';
+            } else if (typeof parsed.messageDensity === 'string' && ['compact', 'normal', 'cozy'].indexOf(parsed.messageDensity) !== -1) {
+              safePatch.chatDensity = parsed.messageDensity;
+              safePatch.compactMode = parsed.messageDensity === 'compact';
+            }
+            if (parsed.borderRadius === null) safePatch.borderRadius = null;
+            else if (parsed.borderRadius !== undefined && parsed.borderRadius !== '' && Number.isFinite(Number(parsed.borderRadius))) {
+              safePatch.borderRadius = Math.min(24, Math.max(0, Math.round(Number(parsed.borderRadius))));
+            }
+            if (typeof parsed.hideNitro === 'boolean') safePatch.hideNitro = parsed.hideNitro;
+            if (typeof parsed.thinScrollbars === 'boolean') safePatch.thinScrollbars = parsed.thinScrollbars;
             if (Number.isFinite(Number(parsed.fontScale))) safePatch.fontScale = Math.min(120, Math.max(85, Math.round(Number(parsed.fontScale))));
             if (Number.isFinite(Number(parsed.blurStrength))) safePatch.blurStrength = Math.min(32, Math.max(0, Math.round(Number(parsed.blurStrength))));
             if (typeof parsed.customCss === 'string') safePatch.customCss = parsed.customCss.slice(0, 32768);
-            if (typeof parsed.theme === 'string' && ['material3', 'liquidGlass', 'fluent', 'viceCity', 'amoled', 'off'].indexOf(parsed.theme) !== -1) {
+            if (typeof parsed.theme === 'string' && ['material3', 'catppuccinMocha', 'nord', 'liquidGlass', 'fluent', 'viceCity', 'amoled', 'off'].indexOf(parsed.theme) !== -1) {
               safePatch.theme = parsed.theme;
             }
             if (typeof parsed.accentColor === 'string' && (parsed.accentColor === '' || /^#[0-9a-f]{6}$/i.test(parsed.accentColor))) {
               safePatch.accentColor = parsed.accentColor;
             }
-            if (parsed.users && typeof parsed.users === 'object' && !Array.isArray(parsed.users)) safePatch.users = parsed.users;
-            if (parsed.everyone && typeof parsed.everyone === 'object' && !Array.isArray(parsed.everyone)) safePatch.everyone = parsed.everyone;
             if (!Object.keys(safePatch).length) throw new Error('Нет подходящих полей');
             p.setConfig(safePatch);
             if (typeof safePatch.theme === 'string') p.setTheme(safePatch.theme);
