@@ -74,6 +74,80 @@ jobs:
             await proxy.close();
             console.log(`[PASS] rust-would-net --external-dns end-to-end OK on port ${proxy.port}`);
           '
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import net from "node:net";
+            import path from "node:path";
+            import readline from "node:readline";
+            import { spawn } from "node:child_process";
+            import { performance } from "node:perf_hooks";
+            import { startTlsSplitProxy } from "./src/network/tls-split-proxy.mjs";
+
+            const sendConnect = (host, port, target) => new Promise((resolve, reject) => {
+              const s = net.connect(port, host, () => {
+                s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`);
+              });
+              let buf = "";
+              s.on("data", (d) => { buf += d.toString("utf8"); if (buf.includes("\r\n\r\n")) { s.destroy(); resolve(buf); } });
+              s.on("error", reject);
+              s.setTimeout(5000, () => { s.destroy(); reject(new Error(`timeout for ${target}`)); });
+            });
+
+            const readVmRssKb = (pid) => {
+              try {
+                const txt = fs.readFileSync(`/proc/${pid}/status`, "utf8");
+                const m = txt.match(/^VmRSS:\s+(\d+)\s+kB$/m);
+                return m ? Number(m[1]) : 0;
+              } catch {
+                return 0;
+              }
+            };
+
+            const ITERS = 50;
+            // Benchmark Rust would-net cold start, RSS, and CONNECT guard latency
+            const tRust0 = performance.now();
+            const child = spawn(path.resolve("bin/would-net"), ["--listen", "127.0.0.1:0", "--external-dns"], {
+              stdio: ["pipe", "pipe", "ignore"]
+            });
+            const rl = readline.createInterface({ input: child.stdout });
+            const ready = await new Promise((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error("would-net ready timeout")), 3000);
+              rl.on("line", (line) => {
+                try {
+                  const msg = JSON.parse(line);
+                  if (msg.event === "ready") { clearTimeout(timer); resolve(msg); }
+                } catch {}
+              });
+              child.once("error", reject);
+            });
+            const rustStartMs = performance.now() - tRust0;
+            const tRustReq0 = performance.now();
+            for (let i = 0; i < ITERS; i++) {
+              const r = await sendConnect(ready.host, ready.port, "127.0.0.1:443");
+              if (!r.startsWith("HTTP/1.1 403")) throw new Error(`rust bench unexpected: ${r}`);
+            }
+            const rustAvgMs = (performance.now() - tRustReq0) / ITERS;
+            const rustRssKb = readVmRssKb(child.pid);
+            child.stdin.write("quit\n");
+            child.stdin.end();
+            await new Promise((r) => child.once("exit", r));
+            rl.close();
+
+            // Benchmark JS tls-split-proxy startup, Node RSS, and CONNECT guard latency
+            const tJs0 = performance.now();
+            const jsProxy = await startTlsSplitProxy({ splitAllHttps: false, tlsSplitEnabled: true });
+            const jsStartMs = performance.now() - tJs0;
+            const tJsReq0 = performance.now();
+            for (let i = 0; i < ITERS; i++) {
+              const r = await sendConnect(jsProxy.host || "127.0.0.1", jsProxy.port, "127.0.0.1:443");
+              if (!r.startsWith("HTTP/1.1 403")) throw new Error(`js bench unexpected: ${r}`);
+            }
+            const jsAvgMs = (performance.now() - tJsReq0) / ITERS;
+            const nodeRssKb = Math.round(process.memoryUsage().rss / 1024);
+            await jsProxy.close();
+
+            console.log(`::notice::[BENCH Linux] Rust would-net: start=${rustStartMs.toFixed(2)}ms rss=${rustRssKb}kB avg403=${rustAvgMs.toFixed(3)}ms | JS tls-split-proxy: start=${jsStartMs.toFixed(2)}ms nodeRss=${nodeRssKb}kB avg403=${jsAvgMs.toFixed(3)}ms`);
+          '
 
       - name: Install system tools (nftables, xvfb)
         run: |

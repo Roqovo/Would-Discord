@@ -10,6 +10,10 @@ if [ "${1:-}" = "--check" ]; then
     echo "Kernel: $(uname -r) | Arch: $(uname -m)"
     echo "Session: ${XDG_SESSION_TYPE:-unknown} | Desktop: ${XDG_CURRENT_DESKTOP:-unknown}"
     echo "AppImage: $([ -n "${APPIMAGE:-}" ] && echo yes || echo no)"
+    if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+        USERNS_VAL="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo unknown)"
+        echo "Ubuntu AppArmor unprivileged userns restriction: ${USERNS_VAL} (if 1, AppImage may need --no-sandbox)"
+    fi
     for tool in node npm tar nft iptables ip6tables pkexec sudo pgrep setsid modprobe flatpak; do
         if command -v "$tool" >/dev/null 2>&1; then
             echo "  [OK] $tool -> $(command -v "$tool")"
