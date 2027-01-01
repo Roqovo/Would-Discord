@@ -1456,6 +1456,57 @@
       '</div>';
     }).join('');
 
+    // Статистика выданных бейджей по общему реестру badges.json
+    var regById = {};
+    (reg.badges || []).forEach(function (rb) {
+      if (rb && rb.id && !BAD_KEYS[rb.id]) regById[rb.id] = rb;
+    });
+    var statsSeen = {};
+    var uniqueStatUsers = {};
+    var totalAssignments = 0;
+    var statsBadgeList = [];
+    allBadgeList.concat(reg.badges || []).forEach(function (b) {
+      if (!b || !b.id || BAD_KEYS[b.id] || statsSeen[b.id]) return;
+      statsSeen[b.id] = true;
+      var regEntry = regById[b.id];
+      var users = (regEntry && Array.isArray(regEntry.users))
+        ? Array.from(new Set(regEntry.users.map(function (u) { return String(u || '').trim(); }).filter(function (u) { return u && !BAD_KEYS[u]; })))
+        : [];
+      users.forEach(function (u) { uniqueStatUsers[u] = true; });
+      totalAssignments += users.length;
+      statsBadgeList.push({
+        id: b.id,
+        icon: b.icon || '⭐',
+        title: b.title || b.id,
+        users: users
+      });
+    });
+    statsBadgeList.sort(function (a, b) { return b.users.length - a.users.length; });
+    var uniqueStatCount = Object.keys(uniqueStatUsers).length;
+    var badgeStatsRowsHtml = statsBadgeList.map(function (sb) {
+      var listText = sb.users.length ? sb.users.join(', ') : 'пока никому не выдан в реестре';
+      var copyBtn = sb.users.length
+        ? '<button type="button" class="wd-ms-btn wd-ms-btn-sec wd-ms-btn-sm" data-wd-copy-badge-uids="' + escHtml(sb.users.join('\n')) + '" style="padding:2px 8px;font-size:10px">Копир. ID</button>'
+        : '';
+      return '<details style="background:rgba(255,255,255,.04);border-radius:8px;padding:7px 10px;border:1px solid rgba(255,255,255,.06)">' +
+        '<summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;list-style:none">' +
+          '<span>' + escHtml(sb.icon) + ' <strong>' + escHtml(sb.title) + '</strong> <span style="color:var(--text-muted,#b8a9ac)">(' + escHtml(sb.id) + ')</span></span>' +
+          '<span style="display:flex;align-items:center;gap:6px">' +
+            copyBtn +
+            '<strong style="padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--wd-user-accent,#f23044) 22%,transparent);color:#ffd54a;font-size:11px">' + sb.users.length + ' чел.</strong>' +
+          '</span>' +
+        '</summary>' +
+        '<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.07);font-size:11px;color:var(--text-muted,#b8a9ac);word-break:break-all">' + escHtml(listText) + '</div>' +
+      '</details>';
+    }).join('');
+    var badgeStatsSecHtml =
+      '<div class="wd-ms-sec">' +
+        '<h3>Статистика бейджей (реестр badges.json)</h3>' +
+        '<div class="wd-ms-row" style="font-size:12px;margin:0 0 8px"><span>Уникальных людей в реестре: <strong style="color:#8dd1b0">' + uniqueStatCount + '</strong></span><span>Всего выдач: <strong style="color:#ffd54a">' + totalAssignments + '</strong></span></div>' +
+        '<div class="wd-ms-list">' + badgeStatsRowsHtml + '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted,#b8a9ac);margin-top:6px">Автоматический локальный «Старожил» (install-meta.json) не отправляется на сервер — здесь показаны пользователи, записанные в общий реестр badges.json.</div>' +
+      '</div>';
+
     box.innerHTML =
       '<div class="wd-ms-head">' +
         '<h2 class="wd-ms-title">Панель владельца</h2>' +
@@ -1472,6 +1523,7 @@
         '<div class="wd-ms-row" style="justify-content:flex-end;margin-top:10px"><button id="wdSaveUidBtn" type="button" class="wd-ms-btn wd-ms-btn-pri wd-ms-btn-sm">Выдать и сохранить в badges.json</button></div>' +
         '<div class="wd-ms-list">' + assignedHtml + '</div>' +
       '</div>' +
+      badgeStatsSecHtml +
       '<div class="wd-ms-sec">' +
         '<h3>Конструктор значков (иконка или URL картинки)</h3>' +
         '<div class="wd-ms-grid">' +
@@ -1531,6 +1583,21 @@
     }
 
     var ghSaveBtn = box.querySelector('#wdGhTokSaveBtn');
+    box.querySelectorAll('[data-wd-copy-badge-uids]').forEach(function (btn) {
+      btn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var txt = btn.getAttribute('data-wd-copy-badge-uids') || '';
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(txt);
+          }
+          var old = btn.textContent;
+          btn.textContent = 'Скопировано!';
+          setTimeout(function () { btn.textContent = old; }, 1200);
+        } catch (e) {}
+      });
+    });
     if (ghSaveBtn && wd && typeof wd.setOwnerGhToken === 'function') {
       ghSaveBtn.addEventListener('click', async function () {
         var tok = (box.querySelector('#wdGhTokInput').value || '').trim();
