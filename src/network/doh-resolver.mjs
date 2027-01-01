@@ -148,7 +148,7 @@ export async function resolveHost(hostname, timeoutMs = 3500) {
                 });
                 if (!res.ok) continue;
                 const MAX_DOH_BYTES = 65536;
-                const contentLen = Number(res.headers.get("content-length") || 0);
+                const contentLen = Number(res.headers?.get?.("content-length") || 0);
                 if (contentLen > MAX_DOH_BYTES) {
                     try { await res.body?.cancel(); } catch {}
                     continue;
