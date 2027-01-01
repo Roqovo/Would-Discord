@@ -48,6 +48,8 @@ jobs:
           chmod +x bin/would-net
           bin/would-net --version
           bin/would-net --check-ip 127.0.0.1
+          BENCH_JSON="$(bin/would-net --bench | tr -d '\r\n')"
+          echo "::notice::[BENCH Rust --bench] ${BENCH_JSON}"
           node --input-type=module -e '
             import net from "node:net";
             import { startRustProxyIfAvailable } from "./src/network/rust-proxy.mjs";
