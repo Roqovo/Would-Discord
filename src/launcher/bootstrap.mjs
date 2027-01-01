@@ -700,7 +700,14 @@ export async function createDesktopShortcut() {
             throw new Error(`Не найден файл запуска: ${targetSh}`);
         }
         try { fs.chmodSync(targetSh, 0o755); } catch {}
-        const iconPath = path.join(ROOT, "assets", "icon.png");
+        const allowedIcons = new Set(["would-red", "obsidian", "crimson-gold", "cyber-neon", "minimal-light"]);
+        const activeIcon = loadUserSettings().appIcon;
+        const themedIconPath = allowedIcons.has(activeIcon)
+            ? path.join(ROOT, "assets", "icons", `${activeIcon}.png`)
+            : "";
+        const iconPath = (themedIconPath && fs.existsSync(themedIconPath))
+            ? themedIconPath
+            : path.join(ROOT, "assets", "icon.png");
         const desktopEntry = [
             "[Desktop Entry]",
             "Type=Application",

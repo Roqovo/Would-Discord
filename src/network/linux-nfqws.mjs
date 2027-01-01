@@ -546,6 +546,57 @@ export function clearLinuxDetectionCache() {
     cachedElevator = undefined;
 }
 
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const MAX_PYWAL_BYTES = 64 * 1024;
+
+/**
+ * Safely parses a hex accent color (#RRGGBB) from Pywal's ~/.cache/wal/colors.json text.
+ * Prefers `special.accent`, then `colors.color4` / `colors.color1` / `colors.color5`.
+ * @param {string} rawText
+ * @returns {string | null}
+ */
+export function parsePywalAccentColor(rawText) {
+    if (typeof rawText !== "string" || !rawText || rawText.length > MAX_PYWAL_BYTES) return null;
+    try {
+        const data = JSON.parse(rawText);
+        if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+        const candidates = [
+            data.special?.accent,
+            data.colors?.color4,
+            data.colors?.color5,
+            data.colors?.color1,
+            data.colors?.color2
+        ];
+        for (const val of candidates) {
+            if (typeof val === "string") {
+                const clean = val.trim().toLowerCase();
+                if (HEX_COLOR_RE.test(clean)) return clean;
+            }
+        }
+    } catch {
+        // invalid JSON
+    }
+    return null;
+}
+
+/**
+ * Reads the current Pywal accent color on Linux without spawning any subprocess.
+ */
+export function readPywalAccentColor() {
+    if (process.platform !== "linux") return null;
+    const xdgCache = process.env.XDG_CACHE_HOME || path.join(process.env.HOME || "", ".cache");
+    if (!xdgCache) return null;
+    const walPath = path.join(xdgCache, "wal", "colors.json");
+    try {
+        if (!fs.existsSync(walPath)) return null;
+        const st = fs.statSync(walPath);
+        if (!st.isFile() || st.size === 0 || st.size > MAX_PYWAL_BYTES) return null;
+        return parsePywalAccentColor(fs.readFileSync(walPath, "utf8"));
+    } catch {
+        return null;
+    }
+}
+
 export async function detectLinuxFirewallBackend(options = {}) {
     if (process.platform !== "linux") return null;
     if (!options.forceRefresh && cachedFwBackend !== undefined) return cachedFwBackend;

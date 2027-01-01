@@ -15,6 +15,7 @@ import {
     detectLinuxPolkitAgent,
     getCleanLinuxEnv,
     getLinuxNfqwsArch,
+    parsePywalAccentColor,
     portsToIptablesMultiport,
     portsToNftSet,
     readLogTail,
@@ -281,7 +282,13 @@ async function runTests() {
     } finally {
         try { fs.unlinkSync(tailTmp); } catch {}
     }
-    console.log("[PASS] Linux nfqws2 args, nftables/iptables rules, SHA-256 map, tail reader & guard script safety passed");
+    assert.equal(parsePywalAccentColor(JSON.stringify({ special: { accent: "#CBA6F7" }, colors: { color4: "#89b4fa" } })), "#cba6f7");
+    assert.equal(parsePywalAccentColor(JSON.stringify({ colors: { color4: "#88c0d0" } })), "#88c0d0");
+    assert.equal(parsePywalAccentColor(JSON.stringify({ special: { accent: "red; background:url(x)" }, colors: { color1: "#ff6fa5" } })), "#ff6fa5");
+    assert.equal(parsePywalAccentColor("not-json"), null);
+    assert.equal(parsePywalAccentColor("[]"), null);
+    assert.equal(parsePywalAccentColor(" ".repeat(70_000)), null);
+    console.log("[PASS] Linux nfqws2 args, nftables/iptables rules, SHA-256 map, tail reader, Pywal parser & guard script safety passed");
 
     // 5. Desktop App HTTP server + API endpoints
     const app = await startAppServer({ noUi: true });
@@ -306,6 +313,11 @@ async function runTests() {
         assert.equal(typeof diagJson.rustProxyReady, "boolean");
         assert.equal("token" in diagJson, false);
         assert.equal("ghToken" in diagJson, false);
+
+        const pywalRes = await fetch(`${app.appUrl}/api/linux/pywal`);
+        assert.equal(pywalRes.status, 200);
+        const pywalJson = await pywalRes.json();
+        assert.equal(typeof pywalJson.ok, "boolean");
 
         const probeRes = await fetch(`${app.appUrl}/api/probe`, { method: "POST" });
         assert.equal(probeRes.status, 200);

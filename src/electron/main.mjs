@@ -591,9 +591,56 @@ function clearLoadTimers() {
     }
 }
 
+const ALLOWED_RECOVERY_THEMES = new Set([
+    "catppuccinMocha",
+    "nord",
+    "amoled",
+    "liquidGlass",
+    "viceCity",
+    "fluent",
+    "material3",
+    "off"
+]);
+
+function readRecoveryAppearance(settings) {
+    let uiTheme = "off";
+    let accentColor = "";
+    let borderRadius = 16;
+    try {
+        if (fs.existsSync(PROFILE_STYLE_FILE) && fs.statSync(PROFILE_STYLE_FILE).size <= MAX_PROFILE_STYLE_BYTES) {
+            const parsed = JSON.parse(fs.readFileSync(PROFILE_STYLE_FILE, "utf8"));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                if (typeof parsed.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(parsed.accentColor.trim())) {
+                    accentColor = parsed.accentColor.trim().toLowerCase();
+                }
+                if (typeof parsed.theme === "string" && ALLOWED_RECOVERY_THEMES.has(parsed.theme)) {
+                    uiTheme = parsed.theme;
+                }
+                const br = Number(parsed.borderRadius);
+                if (Number.isFinite(br)) {
+                    borderRadius = Math.min(24, Math.max(0, Math.round(br)));
+                }
+            }
+        }
+    } catch {
+        // ignore unreadable profile-style.json on boot
+    }
+    if (uiTheme === "off" && Array.isArray(settings?.enabledThemes)) {
+        for (const raw of settings.enabledThemes) {
+            const name = String(raw || "").replace(/\.css$/i, "");
+            if (ALLOWED_RECOVERY_THEMES.has(name) && name !== "off") {
+                uiTheme = name;
+                break;
+            }
+        }
+    }
+    return { uiTheme, accentColor, borderRadius };
+}
+
 async function buildRecoveryStatePayload() {
     const settings = loadUserSettings();
     const alive = await isZapretAlive().catch(() => false);
+    const appearance = readRecoveryAppearance(settings);
     return {
         ...fallbackViewState,
         version: APP_VERSION_DESKTOP,
@@ -605,7 +652,10 @@ async function buildRecoveryStatePayload() {
         tlsSplitMode: proxyServer?.getTlsSplitMode?.() || settings.tlsSplitMode || "sni_record",
         proxyPort: proxyServer?.port && proxyServer?.isTlsSplitEnabled?.() ? proxyServer.port : null,
         disableGpu: disableGpuBoot || Boolean(settings.disableGpu),
-        lastVoiceError: lastVoiceError || ""
+        lastVoiceError: lastVoiceError || "",
+        uiTheme: appearance.uiTheme,
+        accentColor: appearance.accentColor,
+        borderRadius: appearance.borderRadius
     };
 }
 
@@ -1362,7 +1412,7 @@ function sanitizeMessageLogEntry(rec, kind) {
 
 function sanitizeProfileStyleConfig(raw) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const validThemes = new Set(["material3", "liquidGlass", "fluent", "viceCity", "amoled", "off"]);
+    const validThemes = new Set(["material3", "liquidGlass", "fluent", "viceCity", "amoled", "catppuccinMocha", "nord", "off"]);
     const theme = typeof raw.theme === "string" && validThemes.has(raw.theme) ? raw.theme : "material3";
     const accentColor = typeof raw.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(raw.accentColor.trim())
         ? raw.accentColor.trim().toLowerCase()
@@ -1372,13 +1422,23 @@ function sanitizeProfileStyleConfig(raw) {
     const fontScale = Number.isFinite(fontScaleRaw) ? Math.min(120, Math.max(85, Math.round(fontScaleRaw))) : 100;
     const blurRaw = Number(raw.blurStrength);
     const blurStrength = Number.isFinite(blurRaw) ? Math.min(32, Math.max(0, Math.round(blurRaw))) : 22;
+    const radiusRaw = raw.borderRadius === null || raw.borderRadius === undefined || raw.borderRadius === "" ? NaN : Number(raw.borderRadius);
+    const borderRadius = Number.isFinite(radiusRaw) ? Math.min(24, Math.max(0, Math.round(radiusRaw))) : null;
+    const validDensities = new Set(["compact", "normal", "cozy"]);
+    const chatDensity = typeof raw.chatDensity === "string" && validDensities.has(raw.chatDensity)
+        ? raw.chatDensity
+        : (raw.compactMode ? "compact" : "normal");
     const out = {
         enabled: raw.enabled !== false,
         showRegDate: raw.showRegDate !== false,
         showUserId: Boolean(raw.showUserId),
         noBlur: Boolean(raw.noBlur),
         noAnim: Boolean(raw.noAnim),
-        compactMode: Boolean(raw.compactMode),
+        compactMode: chatDensity === "compact",
+        chatDensity,
+        borderRadius,
+        hideNitro: Boolean(raw.hideNitro),
+        thinScrollbars: Boolean(raw.thinScrollbars),
         fontScale,
         blurStrength,
         customCss,

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getLinuxDiagnostics } from "../network/linux-nfqws.mjs";
+import { getLinuxDiagnostics, readPywalAccentColor } from "../network/linux-nfqws.mjs";
 import { findRustProxyBinary } from "../network/rust-proxy.mjs";
 import { ZAPRET_STRATEGIES } from "../network/zapret-strategies.mjs";
 import {
@@ -317,6 +317,19 @@ export async function startAppServer(options = {}) {
                     generatedAt: new Date().toISOString()
                 };
                 sendJson(res, 200, report);
+                return;
+            }
+
+            if (req.method === "GET" && url.pathname === "/api/linux/pywal") {
+                if (process.platform !== "linux") {
+                    sendJson(res, 200, { ok: false, reason: "linux-only", accentColor: null });
+                    return;
+                }
+                const accentColor = readPywalAccentColor();
+                sendJson(res, 200, accentColor
+                    ? { ok: true, source: "pywal", accentColor }
+                    : { ok: false, reason: "not-found", accentColor: null }
+                );
                 return;
             }
 
