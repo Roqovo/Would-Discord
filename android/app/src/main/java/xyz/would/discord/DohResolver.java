@@ -158,6 +158,9 @@ public final class DohResolver {
         if (host == null) return false;
         String clean = host.trim().toLowerCase(Locale.ROOT);
         if (clean.endsWith(".")) clean = clean.substring(0, clean.length() - 1);
+        if (Boolean.TRUE.equals(WouldNetRustBridge.INSTANCE.isDiscordHost(clean))) {
+            return true;
+        }
         for (String domain : discordDomains) {
             if (clean.equals(domain) || clean.endsWith("." + domain)) {
                 return true;

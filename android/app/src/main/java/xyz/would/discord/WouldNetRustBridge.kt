@@ -1,10 +1,13 @@
 package xyz.would.discord
 
+import androidx.annotation.Keep
+
 /**
  * Optional JNI bridge to the shared pure-Rust `would-net` core (`libwould_net_jni.so`).
  * Loads lazily and degrades cleanly to the Kotlin/Java stack when the native library
  * is unavailable on the current build.
  */
+@Keep
 object WouldNetRustBridge {
     @Volatile
     private var loadAttempted = false
