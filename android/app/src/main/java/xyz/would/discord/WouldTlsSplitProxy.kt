@@ -43,12 +43,19 @@ class WouldTlsSplitProxy {
          * Finds a safe byte offset inside a TLS ClientHello handshake payload
          * right in the middle of the SNI extension (so DPI cannot read the full SNI).
          */
-        fun findSniSplitOffset(payload: ByteArray): Int {
+        fun findSniSplitOffset(payload: ByteArray): Int =
+            findSniSplitOffset(payload, 0)
+
+        /**
+         * Zero-copy overload operating from [baseOffset] without allocating a slice copy.
+         */
+        fun findSniSplitOffset(payload: ByteArray, baseOffset: Int): Int {
             return try {
-                if (payload.size < 44 || (payload[0].toInt() and 0xFF) != 0x01) {
-                    return (payload.size / 2).coerceIn(1, 4)
+                val len = payload.size - baseOffset
+                if (len < 44 || (payload[baseOffset].toInt() and 0xFF) != 0x01) {
+                    return (len / 2).coerceIn(1, 4)
                 }
-                var pos = 4 + 2 + 32 // type(1) + len(3) + version(2) + random(32)
+                var pos = baseOffset + 4 + 2 + 32 // type(1) + len(3) + version(2) + random(32)
                 if (pos >= payload.size) return 4
 
                 val sidLen = payload[pos].toInt() and 0xFF
@@ -71,13 +78,13 @@ class WouldTlsSplitProxy {
                     val extType = readUInt16BE(payload, pos)
                     val extLen = readUInt16BE(payload, pos + 2)
                     if (extType == 0x0000 && extLen > 5 && pos + 4 + extLen <= extEnd) {
-                        return pos + 4 + (extLen / 2)
+                        return (pos - baseOffset) + 4 + (extLen / 2)
                     }
                     pos += 4 + extLen
                 }
-                (payload.size / 2).coerceIn(1, 4)
+                (len / 2).coerceIn(1, 4)
             } catch (_: Throwable) {
-                (payload.size / 2).coerceIn(1, 4)
+                ((payload.size - baseOffset) / 2).coerceIn(1, 4)
             }
         }
 
@@ -389,7 +396,7 @@ class WouldTlsSplitProxy {
             buf.write(tmp, 0, r)
             data = buf.toByteArray()
         }
-        val splitOff = if (data.size > 10) findSniSplitOffset(data.copyOfRange(5, data.size)) else -1
+        val splitOff = if (data.size > 10) findSniSplitOffset(data, 5) else -1
         Log.i(TAG, "ClientHello $host: total=${data.size} recLen=${expectedLen - 5} ver=${data[1].toInt() and 0xFF}.${data[2].toInt() and 0xFF} splitAt=$splitOff mode=${mode.id}")
 
         when (mode) {
@@ -425,7 +432,7 @@ class WouldTlsSplitProxy {
                     upOut.write(data)
                     upOut.flush()
                 } else {
-                    val splitAt = (5 + findSniSplitOffset(data.copyOfRange(5, data.size))).coerceIn(2, data.size - 1)
+                    val splitAt = (5 + findSniSplitOffset(data, 5)).coerceIn(2, data.size - 1)
                     upOut.write(data, 0, 1)
                     upOut.flush()
                     runCatching { Thread.sleep(10L) }

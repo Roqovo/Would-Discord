@@ -158,6 +158,28 @@ fun WouldBypassMenuCard(
                     }
                 }
 
+                // Live Rust vs Kotlin/Java engine indicator (mirrors desktop modSettings)
+                val rustVersion = remember { WouldNetRustBridge.versionOrNull() }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(WouldColors.SurfaceContainerHigh)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (rustVersion != null) {
+                            "● Сетевое ядро: Rust would-net v$rustVersion"
+                        } else {
+                            "● Сетевое ядро: Kotlin/Java fallback"
+                        },
+                        color = if (rustVersion != null) Color(0xFF57F287) else WouldColors.TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
                 if (!vpnError.isNullOrBlank()) {
                     Text(
                         text = "Ошибка: $vpnError",
