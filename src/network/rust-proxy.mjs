@@ -1,11 +1,37 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { APP_DATA_DIR } from "../launcher/bootstrap.mjs";
+import { resolveHost } from "./doh-resolver.mjs";
+import { isPrivateOrReservedIp } from "./ip-guard.mjs";
+import { getCleanLinuxEnv } from "./linux-nfqws.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
+
+function resolveDomainsFileForNative(explicitPath) {
+    if (explicitPath && !String(explicitPath).includes(".asar") && fs.existsSync(explicitPath)) {
+        return explicitPath;
+    }
+    const bundled = path.join(ROOT, "src", "network", "discord-domains.txt");
+    if (!fs.existsSync(bundled)) return null;
+    if (!bundled.includes(".asar")) return bundled;
+    // Native OS binaries cannot read inside Electron's app.asar archive.
+    try {
+        const content = fs.readFileSync(bundled, "utf8");
+        fs.mkdirSync(APP_DATA_DIR, { recursive: true });
+        const synced = path.join(APP_DATA_DIR, "discord-domains.txt");
+        if (!fs.existsSync(synced) || fs.readFileSync(synced, "utf8") !== content) {
+            fs.writeFileSync(synced, content, "utf8");
+        }
+        return synced;
+    } catch {
+        return null;
+    }
+}
 
 function getCandidateBinaryPaths() {
     const exeName = process.platform === "win32" ? "would-net.exe" : "would-net";
@@ -26,11 +52,13 @@ function getCandidateBinaryPaths() {
 export function findRustProxyBinary() {
     for (const candidate of getCandidateBinaryPaths()) {
         try {
-            if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-                return candidate;
+            if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) continue;
+            if (process.platform !== "win32") {
+                fs.accessSync(candidate, fs.constants.X_OK);
             }
+            return candidate;
         } catch {
-            // ignore inaccessible path
+            // ignore inaccessible or non-executable path
         }
     }
     return null;
@@ -52,23 +80,53 @@ export async function startRustProxyIfAvailable(options = {}) {
     let tlsSplitMode = options.tlsSplitMode === "multi_record" ? "multi_record" : "sni_record";
     const effectiveMode = () => (tlsSplitEnabled ? tlsSplitMode : "off");
 
-    const domainsFile = path.join(ROOT, "src", "network", "discord-domains.txt");
+    const domainsFile = resolveDomainsFileForNative(options.domainsFile);
     const args = [
         "--listen", `${listenHost}:${listenPort}`,
-        "--split-mode", effectiveMode()
+        "--split-mode", effectiveMode(),
+        "--external-dns"
     ];
     if (splitAllHttps) args.push("--split-all-https");
-    if (fs.existsSync(domainsFile)) args.push("--domains-file", domainsFile);
+    if (domainsFile) args.push("--domains-file", domainsFile);
 
     let child;
     try {
         child = spawn(binPath, args, {
             stdio: ["pipe", "pipe", "ignore"],
-            windowsHide: true
+            windowsHide: true,
+            env: process.platform === "linux" ? getCleanLinuxEnv() : process.env
         });
     } catch {
         return null;
     }
+
+    const writeStdin = (line) => {
+        if (child.killed || child.exitCode !== null || !child.stdin?.writable) return;
+        try {
+            child.stdin.write(line);
+        } catch {
+            // ignore broken pipe
+        }
+    };
+
+    const handleResolveRpc = async (id, host) => {
+        let outIp = "-";
+        try {
+            const res = await resolveHost(host);
+            const candidate = String(res?.ip || "").trim();
+            if (candidate && net.isIP(candidate) && !isPrivateOrReservedIp(candidate)) {
+                outIp = candidate;
+            }
+        } catch {
+            outIp = "-";
+        }
+        writeStdin(`resolved ${id} ${outIp}\n`);
+    };
+
+    const rl = readline.createInterface({ input: child.stdout });
+    child.once("exit", () => {
+        try { rl.close(); } catch {}
+    });
 
     const ready = await new Promise((resolve) => {
         let settled = false;
@@ -83,15 +141,20 @@ export async function startRustProxyIfAvailable(options = {}) {
             finish(null);
         }, 3000);
 
-        const rl = readline.createInterface({ input: child.stdout });
         rl.on("line", (line) => {
+            let msg;
             try {
-                const msg = JSON.parse(line);
-                if (msg && msg.event === "ready" && Number.isInteger(msg.port) && msg.port > 0) {
-                    finish(msg);
-                }
+                msg = JSON.parse(line);
             } catch {
-                // ignore non-JSON lines
+                return;
+            }
+            if (!msg || typeof msg !== "object") return;
+            if (msg.event === "ready" && Number.isInteger(msg.port) && msg.port > 0) {
+                finish(msg.externalDns === true ? msg : null);
+                return;
+            }
+            if (msg.event === "resolve" && Number.isSafeInteger(msg.id) && msg.id > 0 && typeof msg.host === "string") {
+                handleResolveRpc(msg.id, msg.host).catch(() => {});
             }
         });
         child.once("error", () => finish(null));
@@ -99,17 +162,13 @@ export async function startRustProxyIfAvailable(options = {}) {
     });
 
     if (!ready) {
+        try { rl.close(); } catch {}
         try { child.kill(); } catch {}
         return null;
     }
 
     const sendMode = () => {
-        if (child.killed || !child.stdin.writable) return;
-        try {
-            child.stdin.write(`mode ${effectiveMode()}\n`);
-        } catch {
-            // ignore broken pipe
-        }
+        writeStdin(`mode ${effectiveMode()}\n`);
     };
 
     return {

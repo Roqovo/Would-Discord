@@ -12,6 +12,9 @@ on:
       - "tests/**"
       - "package.json"
       - "package-lock.json"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
       - "WouldDiscord.sh"
       - ".github/workflows/ci-linux.yml"
       - ".github/workflows/release.yml"
@@ -32,6 +35,45 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test and build Rust network core (would-net)
+        run: |
+          cargo test --workspace
+          cargo build --release --package would-net
+          mkdir -p bin
+          cp -f target/release/would-net bin/would-net
+          chmod +x bin/would-net
+          bin/would-net --version
+          bin/would-net --check-ip 127.0.0.1
+          node --input-type=module -e '
+            import net from "node:net";
+            import { startRustProxyIfAvailable } from "./src/network/rust-proxy.mjs";
+
+            const proxy = await startRustProxyIfAvailable({ tlsSplitEnabled: true, tlsSplitMode: "sni_record" });
+            if (!proxy || proxy.engine !== "rust-would-net") {
+              throw new Error("startRustProxyIfAvailable did not start rust-would-net");
+            }
+            const sendConnect = (target) => new Promise((resolve, reject) => {
+              const s = net.connect(proxy.port, proxy.host, () => {
+                s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`);
+              });
+              let buf = "";
+              s.on("data", (d) => { buf += d.toString("utf8"); if (buf.includes("\r\n\r\n")) { s.destroy(); resolve(buf); } });
+              s.on("error", reject);
+              s.setTimeout(8000, () => { s.destroy(); reject(new Error(`timeout for ${target}`)); });
+            });
+            const localResp = await sendConnect("127.0.0.1:443");
+            if (!localResp.startsWith("HTTP/1.1 403")) throw new Error(`Expected 403, got: ${localResp}`);
+            const apiResp = await sendConnect("discord.com:443");
+            if (!apiResp.startsWith("HTTP/1.1 200")) throw new Error(`Expected 200 via DoH RPC, got: ${apiResp}`);
+            proxy.setTlsSplitMode("multi_record");
+            proxy.setTlsSplitEnabled(false);
+            await proxy.close();
+            console.log(`[PASS] rust-would-net --external-dns end-to-end OK on port ${proxy.port}`);
+          '
 
       - name: Install system tools (nftables, xvfb)
         run: |
