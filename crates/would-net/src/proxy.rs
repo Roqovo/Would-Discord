@@ -15,9 +15,68 @@ use crate::tls_split::{split_client_hello_multi, split_client_hello_record, Spli
 const MAX_ACTIVE_CONNS: usize = 512;
 const MAX_CONNECT_HEADER_BYTES: usize = 8192;
 const MAX_CLIENT_HELLO_BYTES: usize = 16 * 1024;
+const MAX_DNS_CACHE_ENTRIES: usize = 512;
+const DNS_CACHE_TTL: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IO_TIMEOUT: Duration = Duration::from_secs(120);
 const SPLIT_DELAY: Duration = Duration::from_millis(2);
+
+/// Bounded TTL cache for resolved public IP addresses (avoids redundant DoH IPC roundtrips).
+#[derive(Default)]
+pub struct DnsCache {
+    inner: Mutex<HashMap<String, (IpAddr, Instant)>>,
+}
+
+impl DnsCache {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn get(&self, host: &str) -> Option<IpAddr> {
+        let key = host.trim().to_ascii_lowercase();
+        let now = Instant::now();
+        let mut map = self.inner.lock().ok()?;
+        if let Some(&(ip, exp)) = map.get(&key) {
+            if exp > now {
+                return Some(ip);
+            }
+            map.remove(&key);
+        }
+        None
+    }
+
+    pub fn insert(&self, host: &str, ip: IpAddr, ttl: Duration) {
+        if is_private_or_reserved_addr(ip) {
+            return;
+        }
+        let key = host.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        let exp = Instant::now() + ttl;
+        if let Ok(mut map) = self.inner.lock() {
+            if map.len() >= MAX_DNS_CACHE_ENTRIES && !map.contains_key(&key) {
+                let now = Instant::now();
+                map.retain(|_, &mut (_, e)| e > now);
+                if map.len() >= MAX_DNS_CACHE_ENTRIES {
+                    if let Some(evict_key) = map.keys().next().cloned() {
+                        map.remove(&evict_key);
+                    }
+                }
+            }
+            map.insert(key, (ip, exp));
+        }
+    }
+
+    pub fn clear(&self) -> usize {
+        if let Ok(mut map) = self.inner.lock() {
+            let n = map.len();
+            map.clear();
+            return n;
+        }
+        0
+    }
+}
 
 /// Callback-based DNS resolver (e.g. DoH RPC over stdout/stdin to parent process).
 pub type ExternalResolverFn = Arc<dyn Fn(&str) -> Option<IpAddr> + Send + Sync + 'static>;
@@ -110,6 +169,7 @@ pub struct ProxyHandle {
     port: u16,
     shutdown: Arc<AtomicBool>,
     mode: Arc<AtomicU8>,
+    dns_cache: Arc<DnsCache>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -128,6 +188,11 @@ impl ProxyHandle {
 
     pub fn set_split_mode(&self, mode: SplitMode) {
         self.mode.store(mode_to_u8(mode), Ordering::Relaxed);
+    }
+
+    /// Clears all cached DNS entries inside the Rust proxy.
+    pub fn clear_dns_cache(&self) -> usize {
+        self.dns_cache.clear()
     }
 
     pub fn stop(&mut self) {
@@ -237,6 +302,7 @@ fn resolve_public_addr(
     host: &str,
     port: u16,
     external_resolver: Option<&ExternalResolverFn>,
+    dns_cache: Option<&DnsCache>,
 ) -> Option<SocketAddr> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return if is_private_or_reserved_addr(ip) {
@@ -245,17 +311,30 @@ fn resolve_public_addr(
             Some(SocketAddr::new(ip, port))
         };
     }
+    if let Some(cache) = dns_cache {
+        if let Some(cached_ip) = cache.get(host) {
+            if !is_private_or_reserved_addr(cached_ip) {
+                return Some(SocketAddr::new(cached_ip, port));
+            }
+        }
+    }
     if let Some(resolver) = external_resolver {
         let ip = resolver(host)?;
         return if is_private_or_reserved_addr(ip) {
             None
         } else {
+            if let Some(cache) = dns_cache {
+                cache.insert(host, ip, DNS_CACHE_TTL);
+            }
             Some(SocketAddr::new(ip, port))
         };
     }
     let addrs = (host, port).to_socket_addrs().ok()?;
     for addr in addrs {
         if !is_private_or_reserved_addr(addr.ip()) {
+            if let Some(cache) = dns_cache {
+                cache.insert(host, addr.ip(), DNS_CACHE_TTL);
+            }
             return Some(addr);
         }
     }
@@ -357,6 +436,7 @@ fn handle_client(
     split_all_https: bool,
     domains: Arc<Vec<String>>,
     external_resolver: Option<ExternalResolverFn>,
+    dns_cache: Arc<DnsCache>,
 ) {
     let _ = client.set_read_timeout(Some(CONNECT_TIMEOUT));
     let _ = client.set_write_timeout(Some(CONNECT_TIMEOUT));
@@ -390,7 +470,7 @@ fn handle_client(
             return;
         }
     }
-    let Some(upstream_addr) = resolve_public_addr(&host, port, external_resolver.as_ref()) else {
+    let Some(upstream_addr) = resolve_public_addr(&host, port, external_resolver.as_ref(), Some(dns_cache.as_ref())) else {
         write_http_response(&mut client, "502 Bad Gateway");
         return;
     };
@@ -424,11 +504,13 @@ pub fn start_proxy(config: ProxyConfig) -> io::Result<ProxyHandle> {
     let mode = Arc::new(AtomicU8::new(mode_to_u8(config.split_mode)));
     let domains = Arc::new(config.domains);
     let active = Arc::new(AtomicUsize::new(0));
+    let dns_cache = DnsCache::new();
 
     let shutdown_bg = Arc::clone(&shutdown);
     let mode_bg = Arc::clone(&mode);
     let domains_bg = Arc::clone(&domains);
     let active_bg = Arc::clone(&active);
+    let dns_cache_bg = Arc::clone(&dns_cache);
     let external_resolver_bg = config.external_resolver;
     let split_all_https = config.split_all_https;
 
@@ -447,10 +529,11 @@ pub fn start_proxy(config: ProxyConfig) -> io::Result<ProxyHandle> {
             let active_conn = Arc::clone(&active_bg);
             let mode_conn = Arc::clone(&mode_bg);
             let domains_conn = Arc::clone(&domains_bg);
+            let cache_conn = Arc::clone(&dns_cache_bg);
             let resolver_conn = external_resolver_bg.clone();
             active_conn.fetch_add(1, Ordering::Relaxed);
             thread::spawn(move || {
-                handle_client(client, mode_conn, split_all_https, domains_conn, resolver_conn);
+                handle_client(client, mode_conn, split_all_https, domains_conn, resolver_conn, cache_conn);
                 active_conn.fetch_sub(1, Ordering::Relaxed);
             });
         }
@@ -461,6 +544,7 @@ pub fn start_proxy(config: ProxyConfig) -> io::Result<ProxyHandle> {
         port,
         shutdown,
         mode,
+        dns_cache,
         thread: Some(thread),
     })
 }
@@ -504,14 +588,29 @@ mod tests {
     fn external_resolver_rejects_poisoned_private_ip() {
         let bad_ip: IpAddr = "127.0.0.1".parse().unwrap();
         let ext: ExternalResolverFn = Arc::new(move |_| Some(bad_ip));
-        assert_eq!(resolve_public_addr("discord.com", 443, Some(&ext)), None);
+        let cache = DnsCache::new();
+        assert_eq!(resolve_public_addr("discord.com", 443, Some(&ext), Some(&cache)), None);
+        assert_eq!(cache.get("discord.com"), None);
 
         let good_ip: IpAddr = "162.159.137.232".parse().unwrap();
-        let ext_ok: ExternalResolverFn = Arc::new(move |_| Some(good_ip));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_fn = Arc::clone(&calls);
+        let ext_ok: ExternalResolverFn = Arc::new(move |_| {
+            calls_fn.fetch_add(1, Ordering::Relaxed);
+            Some(good_ip)
+        });
         assert_eq!(
-            resolve_public_addr("discord.com", 443, Some(&ext_ok)),
+            resolve_public_addr("discord.com", 443, Some(&ext_ok), Some(&cache)),
             Some(SocketAddr::new(good_ip, 443))
         );
+        // Second lookup must hit the in-process Rust DnsCache (no second RPC call)
+        assert_eq!(
+            resolve_public_addr("discord.com", 443, Some(&ext_ok), Some(&cache)),
+            Some(SocketAddr::new(good_ip, 443))
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(cache.clear(), 1);
+        assert_eq!(cache.get("discord.com"), None);
     }
 
     #[test]

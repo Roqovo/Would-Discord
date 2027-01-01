@@ -5,11 +5,12 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use would_net::{
-    is_private_or_reserved_ip, load_domains_from_file, parse_split_mode, start_proxy,
-    version, ExternalResolverFn, ProxyConfig, ResolveBridge, SplitMode, DEFAULT_DISCORD_DOMAINS,
+    is_discord_host, is_private_or_reserved_ip, load_domains_from_file, parse_split_mode,
+    split_client_hello_multi, split_client_hello_record, start_proxy, version,
+    ExternalResolverFn, ProxyConfig, ResolveBridge, SplitMode, DEFAULT_DISCORD_DOMAINS,
 };
 
 fn parse_listen(raw: &str) -> Option<(String, u16)> {
@@ -26,6 +27,85 @@ fn parse_listen(raw: &str) -> Option<(String, u16)> {
     }
 }
 
+fn run_bench() {
+    fn build_hello() -> Vec<u8> {
+        let name = b"gateway.discord.gg";
+        let sni_list_len = 1 + 2 + name.len();
+        let sni_ext_len = 2 + sni_list_len;
+        let mut exts = Vec::new();
+        exts.extend_from_slice(&[0x00, 0x00]);
+        exts.extend_from_slice(&(sni_ext_len as u16).to_be_bytes());
+        exts.extend_from_slice(&(sni_list_len as u16).to_be_bytes());
+        exts.push(0x00);
+        exts.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        exts.extend_from_slice(name);
+        let mut body = Vec::new();
+        body.extend_from_slice(&[0x03, 0x03]);
+        body.extend_from_slice(&[0xAA; 32]);
+        body.push(0x00);
+        body.extend_from_slice(&[0x00, 0x02, 0x13, 0x01, 0x01, 0x00]);
+        body.extend_from_slice(&(exts.len() as u16).to_be_bytes());
+        body.extend_from_slice(&exts);
+        let mut hs = Vec::new();
+        hs.push(0x01);
+        hs.push(((body.len() >> 16) & 0xff) as u8);
+        hs.push(((body.len() >> 8) & 0xff) as u8);
+        hs.push((body.len() & 0xff) as u8);
+        hs.extend_from_slice(&body);
+        let mut rec = Vec::new();
+        rec.extend_from_slice(&[0x16, 0x03, 0x01]);
+        rec.extend_from_slice(&(hs.len() as u16).to_be_bytes());
+        rec.extend_from_slice(&hs);
+        rec
+    }
+
+    fn bench<F: FnMut(usize)>(name: &str, iters: usize, mut f: F) {
+        for i in 0..2000 {
+            f(i);
+        }
+        let t0 = Instant::now();
+        for i in 0..iters {
+            f(i);
+        }
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let ns_per_op = (ms * 1_000_000.0) / (iters as f64);
+        println!(
+            "{{\"engine\":\"rust-would-net\",\"name\":\"{name}\",\"iters\":{iters},\"totalMs\":{ms:.2},\"nsPerOp\":{ns_per_op:.1}}}"
+        );
+    }
+
+    let ips = [
+        "162.159.137.232",
+        "127.0.0.1",
+        "10.0.0.1",
+        "fe80::1%eth0",
+        "64:ff9b::127.0.0.1",
+        "2606:4700:4700::1111",
+    ];
+    let hosts = ["discord.com", "gateway.discord.gg", "cdn.discordapp.com", "example.com"];
+    let domains: Vec<String> = DEFAULT_DISCORD_DOMAINS.iter().map(|s| s.to_string()).collect();
+    let rec = build_hello();
+
+    let mut sink: usize = 0;
+    bench("ip_guard", 200_000, |i| {
+        sink ^= usize::from(is_private_or_reserved_ip(std::hint::black_box(ips[i % ips.len()])));
+    });
+    bench("is_discord_host", 200_000, |i| {
+        sink ^= usize::from(is_discord_host(std::hint::black_box(hosts[i % hosts.len()]), &domains));
+    });
+    bench("tls_split_sni", 100_000, |_| {
+        if let Some((a, b, _)) = split_client_hello_record(std::hint::black_box(&rec)) {
+            sink ^= a.len() + b.len();
+        }
+    });
+    bench("tls_split_multi", 100_000, |_| {
+        if let Some((parts, _)) = split_client_hello_multi(std::hint::black_box(&rec), 96) {
+            sink ^= parts.len();
+        }
+    });
+    std::hint::black_box(sink);
+}
+
 fn main() -> ExitCode {
     let mut listen_host = String::from("127.0.0.1");
     let mut listen_port: u16 = 0;
@@ -40,6 +120,10 @@ fn main() -> ExitCode {
         match args[i].as_str() {
             "--version" | "-V" => {
                 println!("would-net {}", version());
+                return ExitCode::SUCCESS;
+            }
+            "--bench" => {
+                run_bench();
                 return ExitCode::SUCCESS;
             }
             "--check-ip" => {
@@ -180,6 +264,11 @@ fn main() -> ExitCode {
                     resolve_bridge.complete(id, parsed_ip);
                 }
             }
+            continue;
+        }
+        if cmd.eq_ignore_ascii_case("flush-dns") || cmd.eq_ignore_ascii_case("clear-dns") {
+            let cleared = handle.clear_dns_cache();
+            write_line(&format!("{{\"event\":\"dns-flushed\",\"cleared\":{cleared}}}"));
             continue;
         }
         if let Some(mode_raw) = cmd.strip_prefix("mode ") {

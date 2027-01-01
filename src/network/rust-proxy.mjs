@@ -189,6 +189,9 @@ export async function startRustProxyIfAvailable(options = {}) {
         getTlsSplitMode() {
             return tlsSplitMode;
         },
+        flushDnsCache() {
+            writeStdin("flush-dns\n");
+        },
         async close() {
             if (child.killed || child.exitCode !== null) return;
             await new Promise((resolve) => {

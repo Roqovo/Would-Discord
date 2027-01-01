@@ -1025,11 +1025,13 @@ handleTrusted("would:set-tls-split-mode", (_ev, mode) => {
 });
 handleTrusted("would:set-doh-provider", (_ev, provider) => {
     const clean = setDohProvider(String(provider || "cloudflare"));
+    proxyServer?.flushDnsCache?.();
     saveUserSettings({ dohProvider: clean });
     return { ok: true, dohProvider: clean };
 });
 handleTrusted("would:clear-doh-cache", () => {
     const cleared = clearDohCache();
+    proxyServer?.flushDnsCache?.();
     return { ok: true, cleared };
 });
 handleTrusted("would:probe-network", async () => {
